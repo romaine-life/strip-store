@@ -126,15 +126,15 @@ func TestAHoldOnAHeldPRIsThatPR(t *testing.T) {
 // ATC-183: no tool's name reaches the held block.
 func TestAToolsHoldIsSaidWithoutItsName(t *testing.T) {
 	for label, want := range map[string]string{
-		"wp wait AGT-1":            "Waiting for AGT-1 to close",
-		"wp wait AGT-1 AGT-2 X-3":  "Waiting for AGT-1, AGT-2 and X-3 to close",
-		"pull-request logs":        "Following a CI job's log",
-		"apply-watch o/r#4":        "Waiting for r #4's apply",
-		"manual-apply o/r#4":       "Waiting for r #4's manual apply",
-		"pr-merge-watch o/r#4":     "Waiting for r #4 to merge",
-		"pull-request watch o/r#4": "Waiting for r #4's checks",
-		"pull-request ready o/r#4": "Waiting for r #4 to be ready",
-		"landing r #4":             "Waiting for r #4 to land",
+		"wp wait AGT-1":                   "Waiting for AGT-1 to close",
+		"wp wait AGT-1 AGT-2 X-3":         "Waiting for AGT-1, AGT-2 and X-3 to close",
+		"pull-request logs":               "Following a CI job's log",
+		"pull-request apply-watch o/r#4":  "Waiting for r #4's apply",
+		"pull-request manual-apply o/r#4": "Waiting for r #4's manual apply",
+		"pull-request merge-watch o/r#4":  "Waiting for r #4 to merge",
+		"pull-request watch o/r#4":        "Waiting for r #4's checks",
+		"pull-request ready o/r#4":        "Waiting for r #4 to be ready",
+		"landing r #4":                    "Waiting for r #4 to land",
 	} {
 		if got := holdSentence(label); got != want {
 			t.Errorf("%s: %q, want %q", label, got, want)

@@ -45,8 +45,8 @@ func (s *Store) holdLine(key string, remote bool) (pr, waiting string, ok bool) 
 }
 
 // toolHold is a tool's hold on a PR: "pull-request ready owner/repo#1", the tool and
-// its subcommand, or one word ("apply-watch owner/repo#1").
-var toolHold = regexp.MustCompile(`^(\S+(?: [a-z]+)?) (\S+/\S+)#(\d+)$`)
+// its subcommand ("pull-request apply-watch owner/repo#1"), or one word.
+var toolHold = regexp.MustCompile(`^(\S+(?: [a-z][-a-z]*)?) (\S+/\S+)#(\d+)$`)
 
 // holdSentence says a tool's hold on nothing the records hold, in words, naming no tool.
 func holdSentence(label string) string {
@@ -69,11 +69,11 @@ func holdSentence(label string) string {
 	if m := toolHold.FindStringSubmatch(label); m != nil {
 		pr := path.Base(m[2]) + " #" + m[3]
 		switch m[1] {
-		case "apply-watch":
+		case "pull-request apply-watch":
 			return "Waiting for " + pr + "'s apply"
-		case "manual-apply":
+		case "pull-request manual-apply":
 			return "Waiting for " + pr + "'s manual apply"
-		case "pr-merge-watch":
+		case "pull-request merge-watch":
 			return "Waiting for " + pr + " to merge"
 		case "pull-request watch":
 			return "Waiting for " + pr + "'s checks"
