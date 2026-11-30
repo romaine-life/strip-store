@@ -25,8 +25,8 @@ require forgejo.romaine.life/romaine-life/strip-store v0.1.0
 
 ```go
 import (
-	"forgejo.romaine.life/romaine-life/strip-protocol"
-	"forgejo.romaine.life/romaine-life/strip-store"
+    "forgejo.romaine.life/romaine-life/strip-protocol"
+    "forgejo.romaine.life/romaine-life/strip-store"
 )
 
 store, err := stripstore.Open(filepath.Join(records.Dir(), "state.db"))
