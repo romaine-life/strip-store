@@ -213,6 +213,21 @@ func (s *Store) AlertFor(n records.Note) string {
 	return r.owner
 }
 
+// ShowFor is the session whose window shows the PR's release record, and that record, now
+// the PR is delivered without waking it ("" for none): every clean landing's, so Nelson
+// sees the record in the window that opened the PR, as well as on its work package
+// (SES-360). The window shows it and Claude isn't told; a session that continues hears
+// the records in its wake instead (Next).
+func (s *Store) ShowFor(n records.Note) (session, post string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.prs[n.Key()]
+	if r == nil || r.owner == "" || !r.land || r.State != "merged" || !r.delivery.Done || !r.delivery.Quiet {
+		return "", ""
+	}
+	return r.owner, s.finished(r)
+}
+
 // hear marks that session has heard the PR's problem, or that it finished.
 func (r *row) hear(session string) {
 	if r.told == nil {

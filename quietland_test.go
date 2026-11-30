@@ -85,6 +85,10 @@ func TestACleanLandingWakesNobodyAndAlertsOnceAtTheLast(t *testing.T) {
 	if got := s.AlertFor(first); got != "" {
 		t.Fatalf("alerted %q with another PR in flight", got)
 	}
+	// Each clean landing's release record shows in its window, the first too (SES-360).
+	if session, post := s.ShowFor(first); session != "one" || !strings.HasPrefix(post, "**Release complete**") || !strings.Contains(post, "| ticket | [AGT-83]("+quietTicket+") |") {
+		t.Fatalf("the first landing shows %q in %q's window", post, session)
+	}
 	if got := s.Waiting("one"); got != "landing r #2" {
 		t.Fatalf("held on %q with its second PR in flight", got)
 	}
@@ -156,6 +160,12 @@ func TestAPRClosedWithoutLandingStillWakes(t *testing.T) {
 	if got := s.AlertFor(closed); got != "" {
 		t.Fatalf("a close alerted %q", got)
 	}
+	if session, post := s.ShowFor(closed); session != "" || post != "" {
+		t.Fatalf("a close shows %q in %q's window", post, session)
+	}
+	if session, _ := s.ShowFor(landed); session != "one" {
+		t.Fatalf("a landing linking no work package shows in %q's window", session)
+	}
 	if all := ticketRecords(t, s); len(all) != 0 {
 		t.Fatalf("records %+v for a PR linking no work package", all)
 	}
@@ -182,6 +192,9 @@ func TestAContinuingSessionIsWokenOnceWithEveryReleaseRecord(t *testing.T) {
 	deliverPR(t, s, first, quietTicket)
 	if got := s.AlertFor(first); got != "" {
 		t.Fatalf("a continuing session's window was alerted: %q", got)
+	}
+	if session, post := s.ShowFor(first); session != "" || post != "" {
+		t.Fatalf("a continuing session's window shows %q in %q's; its wake tells it", post, session)
 	}
 	tell, ok, err := s.Next("one")
 	if !ok || err != nil || tell.Key() != LandedKey {
