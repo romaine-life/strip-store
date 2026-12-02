@@ -236,6 +236,17 @@ func (s *Server) Dispatch(method string, params json.RawMessage) (any, error) {
 			s.Changed()
 		}
 		return nil, err
+	case "account-reading":
+		// The newest reading of a provider's limits, whole, for the side panel's usage
+		// view (ATC-252); nil with none held.
+		var provider string
+		if err := json.Unmarshal(params, &provider); err != nil {
+			return nil, err
+		}
+		if r, ok := s.Store.Account(provider); ok {
+			return &r, nil
+		}
+		return nil, nil
 	case "ci":
 		if l, ok := s.Store.CILoad(); ok {
 			return &l, nil

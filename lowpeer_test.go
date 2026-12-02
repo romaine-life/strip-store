@@ -39,10 +39,11 @@ func TestLowRequests(t *testing.T) {
 		in   any
 		says string
 	}{
-		"stop":    {nil, "can't stop strip-owner"},
-		"account": {records.AccountReading{Provider: "claude"}, "at-claude's host"},
-		"landing": {good, "no tool a session runs"},
-		"new-one": {nil, "isn't one of the requests"},
+		"stop":            {nil, "can't stop strip-owner"},
+		"account":         {records.AccountReading{Provider: "claude"}, "at-claude's host"},
+		"landing":         {good, "no tool a session runs"},
+		"account-reading": {"claude", "side panel"},
+		"new-one":         {nil, "isn't one of the requests"},
 	}
 	for method, c := range refused {
 		if err := lowRequest(method, params(c.in)); err == nil || !strings.Contains(err.Error(), c.says) {

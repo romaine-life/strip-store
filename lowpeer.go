@@ -43,6 +43,9 @@ var lowRefusals = map[string]string{
 	"stop":    "a session can't stop strip-owner, since nothing it runs can start it again",
 	"account": "the account's limits come from at-claude's host, as each turn ends, not from a session",
 	"landing": "no tool a session runs asks it",
+	// The account's email and limits are the side panel's to show, which the person's
+	// window opens; no tool a session runs reads them (ATC-252).
+	"account-reading": "the account's reading is read by the side panel, not a session's tools",
 }
 
 // lowRequest says why the owner refuses a Low peer's request, or nil when it may make it.

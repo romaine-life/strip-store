@@ -39,3 +39,25 @@ func TestAccountKeepsTheNewestReading(t *testing.T) {
 		t.Fatalf("after reopening: %+v %v", r, ok)
 	}
 }
+
+// The side panel reads the newest reading whole, and nothing before one is held (ATC-252).
+func TestTheAccountReadingIsReadWhole(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	server := NewServer(s)
+	got, err := server.Dispatch("account-reading", []byte(`"claude"`))
+	if err != nil || got != nil {
+		t.Fatalf("before a reading: %v, %v", got, err)
+	}
+	if _, err := s.SetAccount(records.AccountReading{Provider: "claude", Observed: 7, Reading: []byte(`{"five_hour":null}`)}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = server.Dispatch("account-reading", []byte(`"claude"`))
+	r, _ := got.(*records.AccountReading)
+	if err != nil || r == nil || r.Observed != 7 || string(r.Reading) != `{"five_hour":null}` {
+		t.Fatalf("after a reading: %+v, %v", got, err)
+	}
+}
