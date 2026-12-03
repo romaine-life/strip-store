@@ -13,6 +13,8 @@ name = "strip_store"
 [dependencies]
 # The strip's records and client (ATT-100).
 strip-protocol = { git = "https://forgejo.romaine.life/romaine-life/strip-protocol", tag = "v0.1.8" }
+# Go's path/filepath (ATT-114).
+gopath = { git = "https://forgejo.romaine.life/romaine-life/gopath", tag = "v0.1.1" }
 # Go's encoding/json, byte for byte (ATT-99).
 gojson = { git = "https://forgejo.romaine.life/romaine-life/gojson", tag = "v0.1.0" }
 serde = { version = "1.0.229", features = ["derive"] }

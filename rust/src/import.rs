@@ -6,28 +6,10 @@ use gojson::Json;
 use rusqlite::params;
 use std::collections::{BTreeMap, HashMap};
 use strip_protocol::Note;
-use strip_protocol::gopath;
 
-/// The *.json files in dir, sorted, as Go's filepath.Glob gives them.
+/// The *.json files in dir, sorted: Go's filepath.Glob of dir joined with *ext.
 fn glob(dir: &str, ext: &str) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = entries
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(ext))
-        .collect();
-    names.sort();
-    names
-        .into_iter()
-        .map(|n| gopath::join(&[dir, &n]))
-        .collect()
-}
-
-fn base_name(p: &str) -> String {
-    let i = p.rfind(['/', '\\']).map_or(0, |i| i + 1);
-    p[i..].to_string()
+    gopath::glob(&gopath::join(&[dir, format!("*{ext}").as_str()])).unwrap_or_default()
 }
 
 impl Store {
@@ -53,7 +35,7 @@ impl Store {
                 if n.url.is_empty() {
                     continue;
                 }
-                urls.insert(base_name(&f), n.url.clone());
+                urls.insert(gopath::base(&f), n.url.clone());
                 let key = n.key();
                 if n.session.is_empty() || s.prs.contains_key(&key) || added.contains_key(&key) {
                     continue;
@@ -71,7 +53,7 @@ impl Store {
                 added.insert(key, r);
             }
             for f in glob(&gopath::join(&[&pr_dir, "history"]), ".jsonl") {
-                let name = base_name(&f);
+                let name = gopath::base(&f);
                 let session = name.strip_suffix(".jsonl").unwrap_or(&name).to_string();
                 if s.history.get(&session).is_some_and(|h| !h.is_empty()) {
                     continue;
@@ -87,7 +69,7 @@ impl Store {
                 kept.insert(session, list);
             }
             for f in glob(&strip_dir, ".json") {
-                let name = base_name(&f);
+                let name = gopath::base(&f);
                 let id = name.strip_suffix(".json").unwrap_or(&name).to_string();
                 if id.starts_with('.') || s.conversations.get(&id).is_some_and(|c| c.version != 0) {
                     continue;
