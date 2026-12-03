@@ -1148,7 +1148,14 @@ impl Store {
         r.decision = d.clone();
         let (kind, session) = (r.a.kind.clone(), r.session.clone());
         if kind == strip_protocol::APPROVAL_CONTINUE && d.status == APPROVAL_APPROVED {
+            // An approved continue request goes untold: the wake it asked for is the
+            // session's next word of it (ATC-267).
             s.set_continue(&session, true)?;
+            sqlr(s.db.execute(
+                "DELETE FROM approvals WHERE kind = ? AND id = ?",
+                params![a.kind, a.id],
+            ))?;
+            s.approvals.remove(&key);
         }
         Ok(true)
     }
@@ -1295,7 +1302,7 @@ impl Store {
         Some((strip_protocol::pr_link(&n), first + chars.as_str()))
     }
 
-    /// The posts and table rows of session's pending grants.
+    /// The posts and table rows of session's pending grants that hold it.
     pub(crate) fn approval_posts(
         &self,
         session: &str,
@@ -1304,7 +1311,7 @@ impl Store {
         let s = self.lock();
         let mut posts = Vec::new();
         let mut rows = Vec::new();
-        for a in pending_for(&s, session) {
+        for a in pending_for(&s, session).into_iter().filter(|a| a.holds()) {
             posts.push(approval_post(&a.a, now));
             rows.push(format!(
                 "| {} | waiting for Nelson's decision |",
@@ -1490,7 +1497,8 @@ fn pending_for<'a>(s: &'a Inner, session: &str) -> Vec<&'a ApprovalRec> {
 
 fn approval_hold(s: &Inner, session: &str) -> String {
     pending_for(s, session)
-        .first()
+        .into_iter()
+        .find(|a| a.holds())
         .map(|a| format!("{} approval", a.a.kind))
         .unwrap_or_default()
 }

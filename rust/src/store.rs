@@ -252,6 +252,12 @@ impl ApprovalRec {
     pub(crate) fn pending(&self) -> bool {
         !self.decision.decided()
     }
+
+    /// Says a pending request holds its session: every kind but continue, which waits
+    /// above the session (ATC-267).
+    pub(crate) fn holds(&self) -> bool {
+        self.a.kind != strip_protocol::APPROVAL_CONTINUE
+    }
 }
 
 /// The state in memory and the database, under the store's lock.

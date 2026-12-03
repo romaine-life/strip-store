@@ -1,9 +1,11 @@
 package stripstore
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"forgejo.romaine.life/romaine-life/strip-protocol"
 )
@@ -40,22 +42,84 @@ func deliverPR(t *testing.T, s *Store, n records.Note, ticket string) {
 	}
 }
 
-// approveContinue has Nelson approve session's continue request.
+// approveContinue has Nelson approve session's continue request, which holds nothing
+// beyond what the session waited on already and is never told (ATC-267).
 func approveContinue(t *testing.T, s *Store, session string) {
 	t.Helper()
+	before := s.Waiting(session)
 	a := Approval{Kind: records.ApprovalContinue, ID: "ct1", ApproveURL: "https://auth.romaine.life/continue/ct1", Reason: "a follow-up needs it live"}
 	if err := s.AddApproval(session, a, 100); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Waiting(session); got != "continue approval" {
-		t.Fatalf("held on %q while the request is pending", got)
+	if got := s.Waiting(session); got != before {
+		t.Fatalf("held on %q while the request is pending, not %q", got, before)
 	}
 	if news, err := s.Decide(a, Decision{Status: ApprovalApproved, DecidedBy: "nelson@romaine.life"}); !news || err != nil {
 		t.Fatal(news, err)
 	}
-	got := take(t, s, session)
-	if !strings.HasPrefix(got, "Continue after landing approved by nelson@romaine.life: strip-owner wakes this session once, when its PRs have all landed") {
-		t.Fatalf("heard %q of the decision", got)
+	if got := take(t, s, session); got != "" {
+		t.Fatalf("an approval woke the session: %q", got)
+	}
+	if !s.Continues(session) {
+		t.Fatal("an approved request doesn't continue")
+	}
+}
+
+// A continue request waits above the session (ATC-267): pending, its window gets it to
+// put to Nelson, but it holds the session on nothing and no held block shows it, and
+// approved it goes without a word, through a restart too.
+func TestAContinueRequestHoldsNothingAndItsApprovalIsUntold(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	s := landingStore(t, path)
+	a := Approval{Kind: records.ApprovalContinue, ID: "ct3", ApproveURL: "https://auth.romaine.life/continue/ct3", Reason: "why"}
+	if err := s.AddApproval("one", a, 100); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = landingStore(t, path)
+	server := NewServer(s)
+	if got := s.Waiting("one"); got != "" {
+		t.Fatalf("held on %q", got)
+	}
+	if got := server.WaitingOn("one", time.Now()); got != "" {
+		t.Fatalf("held block %q", got)
+	}
+	var sent Approval
+	if err := json.Unmarshal([]byte(s.WindowApproval("one")), &sent); err != nil || sent != a {
+		t.Fatalf("the window gets %+v %v", sent, err)
+	}
+	if pending := s.PendingApprovals(); len(pending) != 1 || pending[0].Approval != a {
+		t.Fatalf("pending %+v", pending)
+	}
+	if news, err := s.Decide(a, Decision{Status: ApprovalApproved, DecidedBy: "n"}); !news || err != nil {
+		t.Fatal(news, err)
+	}
+	s.Close()
+	s = landingStore(t, path)
+	if got := take(t, s, "one"); got != "" {
+		t.Fatalf("heard %q", got)
+	}
+	if got := s.WindowApproval("one"); got != "" {
+		t.Fatalf("the window still gets %q", got)
+	}
+	if len(s.approvals) != 0 || !s.Continues("one") {
+		t.Fatalf("kept %+v, continues %v", s.approvals, s.Continues("one"))
+	}
+
+	// Beside a request that does hold it, only that one holds it and shows.
+	bg := Approval{Kind: records.ApprovalBreakGlass, ID: "bg9", Reason: "r"}
+	ct := Approval{Kind: records.ApprovalContinue, ID: "ct4", Reason: "r"}
+	if err := s.AddApproval("two", ct, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddApproval("two", bg, 2); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Waiting("two"); got != "break-glass approval" {
+		t.Fatalf("held on %q", got)
+	}
+	if got := NewServer(s).WaitingOn("two", time.Now()); !strings.HasPrefix(got, "**Break-glass requested**") {
+		t.Fatalf("held block %q", got)
 	}
 }
 

@@ -4,8 +4,11 @@
 use super::land_test::{landing_store, take};
 use super::*;
 use crate::api::CONTINUE_REFUSED;
-use crate::{APPROVAL_APPROVED, APPROVAL_DENIED, Approval, Decision, LANDED_KEY, TicketRecord};
-use strip_protocol::{APPROVAL_CONTINUE, ApprovalRequest, Delivery, Target};
+use crate::{
+    APPROVAL_APPROVED, APPROVAL_DENIED, Approval, Decision, LANDED_KEY, Server, TicketRecord,
+};
+use std::sync::Arc;
+use strip_protocol::{APPROVAL_BREAK_GLASS, APPROVAL_CONTINUE, ApprovalRequest, Delivery, Target};
 
 const QUIET_TICKET: &str = "https://openproject.home.romaine.life/wp/AGT-83";
 
@@ -50,8 +53,10 @@ fn deliver_pr(s: &Store, n: &Note, ticket: &str) {
     assert!(s.deliver(&merged, done, "").unwrap(), "no news");
 }
 
-/// Has Nelson approve session's continue request.
+/// Has Nelson approve session's continue request, which holds nothing beyond what the
+/// session waited on already and is never told (ATC-267).
 fn approve_continue(s: &Store, session: &str) {
+    let before = s.waiting(session);
     let a = Approval {
         kind: APPROVAL_CONTINUE.into(),
         id: "ct1".into(),
@@ -62,7 +67,7 @@ fn approve_continue(s: &Store, session: &str) {
     s.add_approval(session, a.clone(), 100).unwrap();
     assert_eq!(
         s.waiting(session),
-        "continue approval",
+        before,
         "held while the request is pending"
     );
     let d = Decision {
@@ -71,10 +76,79 @@ fn approve_continue(s: &Store, session: &str) {
         ..Decision::default()
     };
     assert!(s.decide(&a, d).unwrap(), "no news");
-    let got = take(s, session);
+    assert_eq!(take(s, session), "", "an approval woke the session");
+    assert!(s.continues(session), "an approved request doesn't continue");
+}
+
+/// A continue request waits above the session (ATC-267): pending, its window gets it to
+/// put to Nelson, but it holds the session on nothing and no held block shows it, and
+/// approved it goes without a word, through a restart too.
+#[test]
+fn a_continue_request_holds_nothing_and_its_approval_is_untold() {
+    let t = Temp::new();
+    let path = t.join(&["state.db"]);
+    let s = landing_store(&path);
+    let a = Approval {
+        kind: APPROVAL_CONTINUE.into(),
+        id: "ct3".into(),
+        approve_url: "https://auth.romaine.life/continue/ct3".into(),
+        reason: "why".into(),
+        ..Approval::default()
+    };
+    s.add_approval("one", a.clone(), 100).unwrap();
+    s.close().unwrap();
+    let s = Arc::new(landing_store(&path));
+    let server = Server::new(s.clone());
+    assert_eq!(s.waiting("one"), "", "held");
+    assert_eq!(
+        server.waiting_on("one", &jiff::Zoned::now()),
+        "",
+        "held block"
+    );
+    let sent: Approval = gojson::unmarshal(s.window_approval("one").as_bytes()).unwrap();
+    assert_eq!(sent, a, "the window gets");
+    let pending = s.pending_approvals();
     assert!(
-        got.starts_with("Continue after landing approved by nelson@romaine.life: strip-owner wakes this session once, when its PRs have all landed"),
-        "heard {got:?} of the decision"
+        pending.len() == 1 && pending[0].approval == a,
+        "pending {pending:?}"
+    );
+    let d = Decision {
+        status: APPROVAL_APPROVED.into(),
+        decided_by: "n".into(),
+        ..Decision::default()
+    };
+    assert!(s.decide(&a, d).unwrap(), "no news");
+    drop(server);
+    let Ok(s) = Arc::try_unwrap(s) else {
+        panic!("the server kept the store")
+    };
+    s.close().unwrap();
+    let s = Arc::new(landing_store(&path));
+    assert_eq!(take(&s, "one"), "", "heard");
+    assert_eq!(s.window_approval("one"), "", "the window still gets it");
+    assert!(s.lock().approvals.is_empty(), "kept the request");
+    assert!(s.continues("one"), "doesn't continue");
+
+    // Beside a request that does hold it, only that one holds it and shows.
+    let ct = Approval {
+        kind: APPROVAL_CONTINUE.into(),
+        id: "ct4".into(),
+        reason: "r".into(),
+        ..Approval::default()
+    };
+    let bg = Approval {
+        kind: APPROVAL_BREAK_GLASS.into(),
+        id: "bg9".into(),
+        reason: "r".into(),
+        ..Approval::default()
+    };
+    s.add_approval("two", ct, 1).unwrap();
+    s.add_approval("two", bg, 2).unwrap();
+    assert_eq!(s.waiting("two"), "break-glass approval");
+    let post = Server::new(s.clone()).waiting_on("two", &jiff::Zoned::now());
+    assert!(
+        post.starts_with("**Break-glass requested**"),
+        "held block {post:?}"
     );
 }
 

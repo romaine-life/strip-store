@@ -17,7 +17,14 @@ import (
 // holds the session on it while it is pending, hands the window the request so it can put
 // it to Nelson, and follows it with romaine-auth to its decision. Once decided (approved,
 // denied, lapsed undecided, or gone from auth) the session hears it once, and the row
-// goes. A request is never filed again: a lapsed one stays lapsed. Rows are kept in
+// goes.
+//
+// A continue request is a wait above the session, not one it is in (ATC-267, Nelson: it
+// "doesn't live in the transcript flow"): its window's picker puts it to Nelson, but it
+// holds nothing, so the session's turn ends answered and no held block shows it, and an
+// approval is not told, since the session has nothing to do with it until the wake it
+// asked for, when its PRs have all landed. A refusal or a lapse is still told, as it
+// leaves the session to put its notes on the work package. A request is never filed again: a lapsed one stays lapsed. Rows are kept in
 // `approvals`, so a restart re-follows what is pending and still tells what was decided.
 
 const approvalSchema = `CREATE TABLE IF NOT EXISTS approvals (
@@ -88,6 +95,9 @@ type approval struct {
 
 func (a *approval) pending() bool { return !a.decision.Decided() }
 
+// holds says a pending request holds its session: every kind but continue (ATC-267).
+func (a *approval) holds() bool { return a.Kind != records.ApprovalContinue }
+
 func (s *Store) loadApprovals() error {
 	rows, err := s.db.Query(`SELECT kind, id, session, approve_url, request_expires_at, reason, minutes, filed, outcome, decided_by, grant_expires_at FROM approvals`)
 	if err != nil {
@@ -149,7 +159,8 @@ func (s *Store) PendingApprovals() []PendingApproval {
 
 // Decide records a's outcome, and says whether that is news: a request already decided,
 // or one no longer here, keeps what it has. A decision still pending records nothing.
-// An approved continue request has its session go on after its PRs land (land.go).
+// An approved continue request has its session go on after its PRs land (land.go), and
+// goes untold: the wake it asked for is the session's next word of it (ATC-267).
 func (s *Store) Decide(a Approval, d Decision) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -163,9 +174,22 @@ func (s *Store) Decide(a Approval, d Decision) (bool, error) {
 	}
 	r.decision = d
 	if r.Kind == records.ApprovalContinue && d.Status == ApprovalApproved {
-		return true, s.setContinue(r.session, true)
+		if err := s.setContinue(r.session, true); err != nil {
+			return true, err
+		}
+		return true, s.dropApproval(r)
 	}
 	return true, nil
+}
+
+// dropApproval ends a decided request: it goes from the table and the records. Callers
+// hold mu.
+func (s *Store) dropApproval(a *approval) error {
+	if _, err := s.db.Exec(`DELETE FROM approvals WHERE kind = ? AND id = ?`, a.Kind, a.ID); err != nil {
+		return err
+	}
+	delete(s.approvals, a.Key())
+	return nil
 }
 
 // pendingFor is session's requests waiting on their decision, the first filed first.
@@ -199,22 +223,26 @@ func (s *Store) WindowApproval(session string) string {
 	return string(b)
 }
 
-// approvalHold is what @claude-hold says of session's pending request, "" for none.
-// Callers hold mu.
+// approvalHold is what @claude-hold says of session's first pending request that holds
+// it, "" for none. Callers hold mu.
 func (s *Store) approvalHold(session string) string {
-	pending := s.pendingFor(session)
-	if len(pending) == 0 {
-		return ""
+	for _, a := range s.pendingFor(session) {
+		if a.holds() {
+			return a.Kind + " approval"
+		}
 	}
-	return pending[0].Kind + " approval"
+	return ""
 }
 
-// approvalPosts are session's pending requests as the held block shows each: its post
-// alone, and its row in a table of more than one thing.
+// approvalPosts are session's pending requests that hold it as the held block shows
+// each: its post alone, and its row in a table of more than one thing.
 func (s *Store) approvalPosts(session string, now time.Time) (posts, rows []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, a := range s.pendingFor(session) {
+		if !a.holds() {
+			continue
+		}
 		posts = append(posts, approvalPost(a.Approval, now))
 		rows = append(rows, "| "+approvalLink(a.Approval)+" | waiting for Nelson's decision |")
 	}
@@ -263,10 +291,9 @@ func (s *Store) approvalTold(t Tell) (bool, error) {
 	if a == nil || a.session != t.Session || a.pending() {
 		return false, nil
 	}
-	if _, err := s.db.Exec(`DELETE FROM approvals WHERE kind = ? AND id = ?`, a.Kind, a.ID); err != nil {
+	if err := s.dropApproval(a); err != nil {
 		return false, err
 	}
-	delete(s.approvals, t.key)
 	return true, nil
 }
 

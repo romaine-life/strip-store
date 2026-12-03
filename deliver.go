@@ -108,7 +108,7 @@ func (s *Store) Deliver(n records.Note, d records.Delivery, problem string) (boo
 // none of its own, it is the first PR it waits on from outside, as a remote wait
 // (wait.go), which it opted into. A grant it
 // asked Nelson for comes before all of them, since the session can't go on without his
-// decision (approval.go).
+// decision (approval.go); a continue request isn't one, as it holds nothing (ATC-267).
 func (s *Store) Waiting(session string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
