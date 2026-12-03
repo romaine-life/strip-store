@@ -1,5 +1,5 @@
-forgejo.romaine.life/romaine-life/strip-protocol v0.1.6 h1:5QCQRxe8PhQV6tSR0tfHIbj8ssKpQnPLuH/M77M2QF8=
-forgejo.romaine.life/romaine-life/strip-protocol v0.1.6/go.mod h1:Lmj3gMy2qieMid+tIIbxgOWJNgy1ubpl8CLW2dCDtcs=
+forgejo.romaine.life/romaine-life/strip-protocol v0.1.7 h1:cBP9XbsfCbGMdiU5SK4mC59n3EAvQ6qXIyceVBmqf8k=
+forgejo.romaine.life/romaine-life/strip-protocol v0.1.7/go.mod h1:Lmj3gMy2qieMid+tIIbxgOWJNgy1ubpl8CLW2dCDtcs=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
 github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50 h1:PlNWJRxu5APSV0pWqfIsZ0qt9OOGHSWfZQ4zvx+WgWs=
