@@ -118,9 +118,7 @@ fn steps_to_come_follow_the_last_delivery() {
         ["merged", "release", "install r"],
         "under CI, to come"
     );
-    let at = jiff::Timestamp::from_second(1100)
-        .unwrap()
-        .to_zoned(jiff::tz::TimeZone::system());
+    let at = gotime::Time::unix(1100, 0).local();
     let post = s.hold_post("2", false, None, &at);
     assert!(
         post.contains("| CI | ")

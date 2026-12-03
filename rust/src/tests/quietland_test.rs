@@ -101,7 +101,7 @@ fn a_continue_request_holds_nothing_and_its_approval_is_untold() {
     let server = Server::new(s.clone());
     assert_eq!(s.waiting("one"), "", "held");
     assert_eq!(
-        server.waiting_on("one", &jiff::Zoned::now()),
+        server.waiting_on("one", &gotime::Time::now().local()),
         "",
         "held block"
     );
@@ -145,7 +145,7 @@ fn a_continue_request_holds_nothing_and_its_approval_is_untold() {
     s.add_approval("two", ct, 1).unwrap();
     s.add_approval("two", bg, 2).unwrap();
     assert_eq!(s.waiting("two"), "break-glass approval");
-    let post = Server::new(s.clone()).waiting_on("two", &jiff::Zoned::now());
+    let post = Server::new(s.clone()).waiting_on("two", &gotime::Time::now().local());
     assert!(
         post.starts_with("**Break-glass requested**"),
         "held block {post:?}"

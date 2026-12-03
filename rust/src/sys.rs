@@ -99,7 +99,7 @@ fn strip_protocol_os(e: &std::io::Error) -> String {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn peer_level(_: &Socket, _: jiff::Timestamp) -> Level {
+pub(crate) fn peer_level(_: &Socket, _: &gotime::Time) -> Level {
     LEVEL_MEDIUM
 }
 
@@ -111,7 +111,7 @@ fn label_low(_: &str) -> Result<(), Error> {
 /// The integrity level of whoever is at the other end of conn, accepted at accepted; one
 /// that can't be read is Low.
 #[cfg(windows)]
-pub(crate) fn peer_level(conn: &Socket, accepted: jiff::Timestamp) -> Level {
+pub(crate) fn peer_level(conn: &Socket, accepted: &gotime::Time) -> Level {
     use std::os::windows::io::AsRawSocket;
     use windows_sys::Win32::Networking::WinSock::WSAIoctl;
     // afunix.h's SIO_AF_UNIX_GETPEERPID, _WSAIOR(IOC_VENDOR, 256).
@@ -141,12 +141,12 @@ pub(crate) fn peer_level(conn: &Socket, accepted: jiff::Timestamp) -> Level {
 /// The integrity level of process pid, which must have started by accepted, when its
 /// connection came; one that can't be read, or started since (a reused id), is Low.
 #[cfg(windows)]
-pub(crate) fn process_level(pid: u32, accepted: jiff::Timestamp) -> Level {
+pub(crate) fn process_level(pid: u32, accepted: &gotime::Time) -> Level {
     let Ok(p) = strip_protocol::Process::open(pid as i64) else {
         return LEVEL_LOW;
     };
     match p.created() {
-        Ok(created) if created <= accepted => p.level(),
+        Ok(created) if !created.after(accepted) => p.level(),
         _ => LEVEL_LOW,
     }
 }

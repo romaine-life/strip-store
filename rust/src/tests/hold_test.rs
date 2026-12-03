@@ -119,7 +119,7 @@ fn server() -> (Arc<Store>, Arc<Server>, Temp) {
 #[test]
 fn waiting_on_shows_one_thing_or_a_table_of_each() {
     let (s, server, _t) = server();
-    let now = jiff::Zoned::now();
+    let now = gotime::Time::now().local();
     assert_eq!(
         server.waiting_on("one", &now),
         "",
@@ -186,7 +186,7 @@ fn waiting_on_shows_one_thing_or_a_table_of_each() {
 #[test]
 fn a_hold_on_a_held_pr_is_that_pr() {
     let (s, server, _t) = server();
-    let now = jiff::Zoned::now();
+    let now = gotime::Time::now().local();
     hand_over_from(&s, "one", 1, "awaiting");
     for label in ["landing r #1", "pull-request ready o/r#1"] {
         let release = server.hold(hold("one", label));

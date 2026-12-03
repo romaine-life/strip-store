@@ -215,21 +215,21 @@ fn a_low_peer_is_answered_only_what_sessions_ask() {
 /// connection came (a reused id), or a connection with no socket to ask.
 #[test]
 fn an_unreadable_peer_is_low() {
-    let now = jiff::Timestamp::now();
+    let now = gotime::Time::now();
     // Windows' process ids are multiples of 4, so 1 is never one.
-    assert_eq!(process_level(1, now), LEVEL_LOW, "no such process");
+    assert_eq!(process_level(1, &now), LEVEL_LOW, "no such process");
     let me = std::process::id();
     assert_eq!(
-        process_level(me, jiff::Timestamp::UNIX_EPOCH),
+        process_level(me, &gotime::Time::unix(0, 0)),
         LEVEL_LOW,
         "a process started after its connection came"
     );
     assert_eq!(
-        process_level(me, now),
+        process_level(me, &now),
         own_level(),
         "this process reads as other than its token says"
     );
     // A socket that isn't AF_UNIX has no peer process to ask for.
     let udp = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, None).unwrap();
-    assert_eq!(peer_level(&udp, now), LEVEL_LOW, "a socket with no peer");
+    assert_eq!(peer_level(&udp, &now), LEVEL_LOW, "a socket with no peer");
 }

@@ -104,9 +104,7 @@ fn rust_server(state: &Path, out: String) -> std::thread::JoinHandle<()> {
     let seen = Arc::new(Mutex::new(Vec::<String>::new()));
     let listener = Arc::new(listen().unwrap());
     let server_cell: Arc<Mutex<Option<Arc<Server>>>> = Arc::new(Mutex::new(None));
-    let drawn_at = jiff::Timestamp::from_second(1_780_000_000)
-        .unwrap()
-        .to_zoned(jiff::tz::TimeZone::system());
+    let drawn_at = gotime::Time::unix(1_780_000_000, 0).local();
     let (s1, c1) = (seen.clone(), server_cell.clone());
     let check_hold = Arc::new(move |session: String| {
         let server = c1.lock().unwrap().clone().unwrap();

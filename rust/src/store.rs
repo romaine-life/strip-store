@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Mutex, MutexGuard};
 use strip_protocol::{
-    AccountReading, CILoad, Check, Delivery, Note, StepToCome, Timing, gotime, new_notice,
+    AccountReading, CILoad, Check, Delivery, Note, StepToCome, Timing, new_notice,
 };
 
 /// A SQLite failure in the words of the Go's driver, modernc.org/sqlite: SQLite's text for
@@ -298,8 +298,8 @@ pub(crate) fn unmarshal_into<T: gojson::Decode + Send>(b: &[u8], t: &mut T) -> R
 }
 
 /// Now, in this PC's zone as Go's time.Now has it.
-pub(crate) fn now_local() -> jiff::Zoned {
-    jiff::Timestamp::now().to_zoned(gotime::local())
+pub(crate) fn now_local() -> gotime::Time {
+    gotime::Time::now().local()
 }
 
 impl Store {
@@ -1138,7 +1138,7 @@ pub(crate) fn raw_json(b: &[u8]) -> Option<gojson::Json> {
 }
 
 pub(crate) fn now_nanos() -> i64 {
-    jiff::Timestamp::now().as_nanosecond() as i64
+    gotime::Time::now().unix_nanos()
 }
 
 /// A release record as it goes on a work package: the post without at-claude's layout

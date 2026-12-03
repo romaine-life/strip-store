@@ -1,29 +1,24 @@
 //! deliver_test.go, carried over.
 
 use super::*;
-use jiff::tz::{TimeZone, offset};
+use gotime::{Time, Zone};
 use strip_protocol::{
     Delivery, STAGE_APPLY, STAGE_CI, STAGE_DOWNSTREAM, STAGE_INSTALL, STAGE_RELEASE, STEP_APPLYING,
     STEP_COPYING, STEP_INSTALLING, STEP_READING, STEP_RELEASING, STEP_ROLLING_OUT, STEP_TAKING,
     StepDone, Target, WHOLE_PR,
 };
 
-fn pst() -> TimeZone {
-    TimeZone::fixed(offset(-8))
+fn pst() -> Zone {
+    Zone::fixed("", -8 * 3600)
 }
 
 /// Seconds since 1970 at a wall-clock time in PST.
-fn day(y: i16, m: i8, d: i8, h: i8, min: i8) -> i64 {
-    jiff::civil::date(y, m, d)
-        .at(h, min, 0, 0)
-        .to_zoned(pst())
-        .unwrap()
-        .timestamp()
-        .as_second()
+fn day(y: i64, m: i64, d: i64, h: i64, min: i64) -> i64 {
+    Time::date(y, m, d, h, min, 0, 0, pst()).unix_secs()
 }
 
-fn at(s: i64) -> jiff::Zoned {
-    jiff::Timestamp::from_second(s).unwrap().to_zoned(pst())
+fn at(s: i64) -> Time {
+    Time::unix(s, 0).in_zone(pst())
 }
 
 fn step(stage: &str, at: i64, took: i64) -> StepDone {

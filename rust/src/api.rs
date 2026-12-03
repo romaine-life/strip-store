@@ -1260,7 +1260,7 @@ impl Store {
         key: &str,
         remote: bool,
         hide: Option<&dyn Fn(&Check) -> bool>,
-        now: &jiff::Zoned,
+        now: &gotime::Time,
     ) -> String {
         let s = self.lock();
         let Some(r) = s.prs.get(key) else {
@@ -1306,7 +1306,7 @@ impl Store {
     pub(crate) fn approval_posts(
         &self,
         session: &str,
-        now: &jiff::Zoned,
+        now: &gotime::Time,
     ) -> (Vec<String>, Vec<String>) {
         let s = self.lock();
         let mut posts = Vec::new();
@@ -1503,7 +1503,7 @@ fn approval_hold(s: &Inner, session: &str) -> String {
         .unwrap_or_default()
 }
 
-fn approval_post(a: &Approval, now: &jiff::Zoned) -> String {
+fn approval_post(a: &Approval, now: &gotime::Time) -> String {
     let mut x = Notice::headed(&format!("{} requested", a.what()))
         .text("reason", &a.reason)
         .row("request", &approval_link(a));
@@ -1522,7 +1522,7 @@ fn approval_link(a: &Approval) -> String {
     link(&name, &a.approve_url)
 }
 
-fn approval_next(s: &Inner, session: &str, now: &jiff::Zoned) -> Option<Tell> {
+fn approval_next(s: &Inner, session: &str, now: &gotime::Time) -> Option<Tell> {
     let mut first: Option<&ApprovalRec> = None;
     for a in s.approvals.values() {
         if a.session == session && !a.pending() && first.is_none_or(|f| a.filed < f.filed) {
@@ -1556,7 +1556,7 @@ fn approval_told(s: &mut Inner, t: &Tell) -> Result<bool, Error> {
 
 pub(crate) const CONTINUE_REFUSED: &str = " A clean landing closes the PR's work package and doesn't wake this session: its notes go on the work package now.";
 
-pub(crate) fn approval_outcome(a: &ApprovalRec, now: &jiff::Zoned) -> String {
+pub(crate) fn approval_outcome(a: &ApprovalRec, now: &gotime::Time) -> String {
     let mut line = grant_outcome(a, now);
     if a.a.kind == strip_protocol::APPROVAL_CONTINUE && a.decision.status != APPROVAL_APPROVED {
         line += CONTINUE_REFUSED;
@@ -1564,7 +1564,7 @@ pub(crate) fn approval_outcome(a: &ApprovalRec, now: &jiff::Zoned) -> String {
     line
 }
 
-fn grant_outcome(a: &ApprovalRec, now: &jiff::Zoned) -> String {
+fn grant_outcome(a: &ApprovalRec, now: &gotime::Time) -> String {
     let (what, d) = (a.a.what(), &a.decision);
     let by = if d.decided_by.is_empty() {
         String::new()

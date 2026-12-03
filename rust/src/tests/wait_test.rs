@@ -47,7 +47,7 @@ fn a_remote_wait_hears_its_own_notice_and_the_owner_hears_its_own() {
         "the waiter is held on"
     );
     assert_eq!(s.waiting("one"), "landing r #1", "the owner's hold moved");
-    let got = server.waiting_on("two", &jiff::Zoned::now());
+    let got = server.waiting_on("two", &gotime::Time::now().local());
     assert!(
         got.starts_with("**Remote wait · Checks running** · [t](u)\n"),
         "the waiter's held block: {got:?}"

@@ -177,7 +177,7 @@ fn apply(s: &Store, op: &Op, pending: &mut Vec<Approval>) -> Vec<String> {
 
 fn view(s: &Store) -> Vec<String> {
     let mut out = Vec::new();
-    let now = strip_protocol::gotime::unix_local(BASE + 86400);
+    let now = gotime::Time::unix(BASE + 86400, 0).local();
     for session in SESSIONS {
         let mut c = s.conversation(&format!("c-{session}"), session);
         if let Some(prs) = c.prs.as_mut() {

@@ -11,12 +11,12 @@ use crate::{
 use std::sync::Arc;
 use strip_protocol::{APPROVAL_AZURE, APPROVAL_BREAK_GLASS, clock_at};
 
-fn now() -> jiff::Zoned {
-    jiff::Zoned::now()
+fn now() -> gotime::Time {
+    gotime::Time::now().local()
 }
 
 fn unix() -> i64 {
-    jiff::Timestamp::now().as_second()
+    gotime::Time::now().unix_secs()
 }
 
 /// AGT-74: a grant a session asked for holds it while pending, through a restart, shows in
@@ -115,7 +115,7 @@ fn an_approval_holds_its_session_until_decided_and_is_heard_once() {
 #[test]
 fn each_outcome_is_one_line() {
     let now = now();
-    let lapsed = now.timestamp().as_second() - 60;
+    let lapsed = now.unix_secs() - 60;
     let dec = |status: &str, by: &str| Decision {
         status: status.into(),
         decided_by: by.into(),

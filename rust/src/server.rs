@@ -381,7 +381,7 @@ impl Server {
     }
 
     /// What at-claude's held block shows for session (ATC-183).
-    pub fn waiting_on(&self, session: &str, now: &jiff::Zoned) -> String {
+    pub fn waiting_on(&self, session: &str, now: &gotime::Time) -> String {
         let mut prs: std::collections::BTreeSet<String> =
             self.store.waiting_phases(session).into_keys().collect();
         let remote = self.store.remote_waits(session);
@@ -455,14 +455,14 @@ impl Server {
                 Err(e) => return Err(e),
             };
             let me = self.clone();
-            let accepted = jiff::Timestamp::now();
+            let accepted = gotime::Time::now();
             std::thread::spawn(move || me.answer(Arc::new(conn), accepted));
         }
     }
 
     /// Answers conn's one request.
-    fn answer(self: &Arc<Self>, conn: Arc<Socket>, accepted: jiff::Timestamp) {
-        let level = sys::peer_level(&conn, accepted);
+    fn answer(self: &Arc<Self>, conn: Arc<Socket>, accepted: gotime::Time) {
+        let level = sys::peer_level(&conn, &accepted);
         let Some(req) = read_request(&conn) else {
             let _ = conn.shutdown(Shutdown::Both);
             return;
