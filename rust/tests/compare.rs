@@ -141,6 +141,10 @@ fn apply(s: &Store, op: &Op, pending: &mut Vec<Approval>) -> Vec<String> {
             }
             e(r)
         }
+        "continue" => {
+            let r = s.choose_continue(&op.session);
+            vec![r.clone().unwrap_or_default(), err_text(&r)]
+        }
         "decide" => match pending.last() {
             None => vec!["none".into()],
             Some(a) => {

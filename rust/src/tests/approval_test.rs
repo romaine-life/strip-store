@@ -2,7 +2,7 @@
 
 use super::land_test::{handed, landing_store, take};
 use super::*;
-use crate::api::approval_outcome;
+use crate::api::grant_outcome;
 use crate::store::ApprovalRec;
 use crate::{
     APPROVAL_APPROVED, APPROVAL_DENIED, APPROVAL_EXPIRED, APPROVAL_GONE, APPROVAL_REVOKED,
@@ -166,7 +166,7 @@ fn each_outcome_is_one_line() {
             filed: 0,
             decision: d,
         };
-        let got = approval_outcome(&rec, &now);
+        let got = grant_outcome(&rec, &now);
         assert!(
             got == want && !got.contains('\n'),
             "{kind} {status}: {got:?}, want {want:?}"
@@ -262,7 +262,7 @@ fn a_scoped_grant_is_shown_by_its_scope() {
         },
     };
     assert_eq!(
-        approval_outcome(&denied, &now()),
+        grant_outcome(&denied, &now()),
         "ssh upstairspc request denied by n."
     );
 }

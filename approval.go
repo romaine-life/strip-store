@@ -14,20 +14,17 @@ import (
 
 // An approval is a grant a session asked Nelson for (AGT-74): a scoped grant past owner-guard
 // (ATC-293: auth's break-glass request with a scope; a full break-glass is Nelson's to give),
-// Azure access, or to continue after its PRs land (AGT-83). The session runs `strip-owner approval`, and strip-owner files it with
+// or Azure access. The session runs `strip-owner approval`, and strip-owner files it with
 // romaine-auth, which prints the request and returns at once. strip-owner keeps it here,
 // holds the session on it while it is pending, hands the window the request so it can put
 // it to Nelson, and follows it with romaine-auth to its decision. Once decided (approved,
 // denied, lapsed undecided, or gone from auth) the session hears it once, and the row
-// goes.
-//
-// A continue request is a wait above the session, not one it is in (ATC-267, Nelson: it
-// "doesn't live in the transcript flow"): its window's picker puts it to Nelson, but it
-// holds nothing, so the session's turn ends answered and no held block shows it, and an
-// approval is not told, since the session has nothing to do with it until the wake it
-// asked for, when its PRs have all landed. A refusal or a lapse is still told, as it
-// leaves the session to put its notes on the work package. A request is never filed again: a lapsed one stays lapsed. Rows are kept in
+// goes. A request is never filed again: a lapsed one stays lapsed. Rows are kept in
 // `approvals`, so a restart re-follows what is pending and still tells what was decided.
+//
+// Going on after its PRs land was a kind of approval too (AGT-83, ATC-267) until a session
+// could choose it itself (Store.Continue, ATC-295); a request of that kind still kept is
+// taken as the session's choice as the store opens, and goes.
 
 const approvalSchema = `CREATE TABLE IF NOT EXISTS approvals (
 	kind TEXT NOT NULL, id TEXT NOT NULL, session TEXT NOT NULL, approve_url TEXT NOT NULL,
@@ -73,7 +70,7 @@ type Approval struct {
 func (a Approval) Key() string { return "approval " + a.Kind + " " + a.ID }
 
 // what is the grant in words: a scoped grant's scope first and alone ("ssh upstairspc",
-// ATC-293), "Break-glass" for one with none, "Azure access" or "Continue after landing".
+// ATC-293), "Break-glass" for one with none, or "Azure access".
 func (a Approval) what() string {
 	switch a.Kind {
 	case records.ApprovalBreakGlass:
@@ -82,8 +79,6 @@ func (a Approval) what() string {
 		}
 	case records.ApprovalAzure:
 		return "Azure access"
-	case records.ApprovalContinue:
-		return "Continue after landing"
 	}
 	return "Break-glass"
 }
@@ -114,8 +109,9 @@ type approval struct {
 
 func (a *approval) pending() bool { return !a.decision.Decided() }
 
-// holds says a pending request holds its session: every kind but continue (ATC-267).
-func (a *approval) holds() bool { return a.Kind != records.ApprovalContinue }
+// approvalContinue is the kind a request to go on after landing had before a session
+// chose it itself (ATC-295).
+const approvalContinue = "continue"
 
 func (s *Store) loadApprovals() error {
 	rows, err := s.db.Query(`SELECT kind, id, session, approve_url, request_expires_at, reason, minutes, filed, outcome, decided_by, grant_expires_at, scope FROM approvals`)
@@ -131,7 +127,30 @@ func (s *Store) loadApprovals() error {
 		}
 		s.approvals[a.Key()] = a
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return s.takeContinueRequests()
+}
+
+// takeContinueRequests turns each request to go on after landing, kept from before a
+// session chose it itself (ATC-295), into that choice: one pending or approved continues
+// its session, as it asked, and every one goes, a refused one untold.
+func (s *Store) takeContinueRequests() error {
+	for _, a := range s.approvals {
+		if a.Kind != approvalContinue {
+			continue
+		}
+		if a.pending() || a.decision.Status == ApprovalApproved {
+			if err := s.setContinue(a.session, true); err != nil {
+				return err
+			}
+		}
+		if err := s.dropApproval(a); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // AddApproval keeps a's request, filed now for session, as pending. A session waits on one
@@ -178,8 +197,6 @@ func (s *Store) PendingApprovals() []PendingApproval {
 
 // Decide records a's outcome, and says whether that is news: a request already decided,
 // or one no longer here, keeps what it has. A decision still pending records nothing.
-// An approved continue request has its session go on after its PRs land (land.go), and
-// goes untold: the wake it asked for is the session's next word of it (ATC-267).
 func (s *Store) Decide(a Approval, d Decision) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -192,7 +209,10 @@ func (s *Store) Decide(a Approval, d Decision) (bool, error) {
 		return false, err
 	}
 	r.decision = d
-	if r.Kind == records.ApprovalContinue && d.Status == ApprovalApproved {
+	if r.Kind == approvalContinue && d.Status == ApprovalApproved {
+		// A continue request approved goes on as the session's choice, untold, as one
+		// kept from before does (takeContinueRequests). Only strip-owner's tests from
+		// before ATC-295 still file one; this goes once they don't.
 		if err := s.setContinue(r.session, true); err != nil {
 			return true, err
 		}
@@ -242,26 +262,21 @@ func (s *Store) WindowApproval(session string) string {
 	return string(b)
 }
 
-// approvalHold is what @claude-hold says of session's first pending request that holds
-// it, "" for none. Callers hold mu.
+// approvalHold is what @claude-hold says of session's first pending request, "" for
+// none. Callers hold mu.
 func (s *Store) approvalHold(session string) string {
-	for _, a := range s.pendingFor(session) {
-		if a.holds() {
-			return a.Kind + " approval"
-		}
+	if pending := s.pendingFor(session); len(pending) > 0 {
+		return pending[0].Kind + " approval"
 	}
 	return ""
 }
 
-// approvalPosts are session's pending requests that hold it as the held block shows
-// each: its post alone, and its row in a table of more than one thing.
+// approvalPosts are session's pending requests as the held block shows each: its post
+// alone, and its row in a table of more than one thing.
 func (s *Store) approvalPosts(session string, now time.Time) (posts, rows []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, a := range s.pendingFor(session) {
-		if !a.holds() {
-			continue
-		}
 		posts = append(posts, approvalPost(a.Approval, now))
 		rows = append(rows, "| "+approvalLink(a.Approval)+" | waiting for Nelson's decision |")
 	}
@@ -301,7 +316,7 @@ func (s *Store) approvalNext(session string, now time.Time) (Tell, bool) {
 	if first == nil {
 		return Tell{}, false
 	}
-	return Tell{Session: session, Text: approvalOutcome(first, now), key: first.Key(), approval: true}, true
+	return Tell{Session: session, Text: grantOutcome(first, now), key: first.Key(), approval: true}, true
 }
 
 // approvalTold ends the request t told of: it was heard, so it goes.
@@ -316,19 +331,8 @@ func (s *Store) approvalTold(t Tell) (bool, error) {
 	return true, nil
 }
 
-// continueRefused is what a continue request not approved leaves the session with.
-const continueRefused = " A clean landing closes the PR's work package and doesn't wake this session: its notes go on the work package now."
-
-// approvalOutcome is the one line a session hears of its request's decision.
-func approvalOutcome(a *approval, now time.Time) string {
-	line := grantOutcome(a, now)
-	if a.Kind == records.ApprovalContinue && a.decision.Status != ApprovalApproved {
-		line += continueRefused
-	}
-	return line
-}
-
-// grantOutcome is the decision in words, with what an approved grant lets the session do.
+// grantOutcome is the one line a session hears of its request's decision: the decision in
+// words, with what an approved grant lets the session do.
 func grantOutcome(a *approval, now time.Time) string {
 	what, d := a.what(), a.decision
 	by := ""
@@ -337,9 +341,6 @@ func grantOutcome(a *approval, now time.Time) string {
 	}
 	switch d.Status {
 	case ApprovalApproved:
-		if a.Kind == records.ApprovalContinue {
-			return what + " approved" + by + ": strip-owner wakes this session once, when its PRs have all landed, with their release records together, and leaves their work package open."
-		}
 		line := what + " approved" + by
 		if d.GrantExpiresAt > 0 {
 			line += " until " + records.ClockAt(d.GrantExpiresAt, now)

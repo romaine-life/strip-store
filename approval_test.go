@@ -102,7 +102,7 @@ func TestEachOutcomeIsOneLine(t *testing.T) {
 		{records.ApprovalBreakGlass, Decision{Status: ApprovalRevoked, DecidedBy: "n"}, "Break-glass request revoked by n."},
 		{records.ApprovalBreakGlass, Decision{Status: ApprovalGone}, "Break-glass request bg7 ended: auth no longer has it, and strip-owner doesn't file it again."},
 	} {
-		got := approvalOutcome(&approval{Approval: Approval{Kind: c.kind, ID: "bg7", RequestExpiresAt: lapsed}, decision: c.d}, now)
+		got := grantOutcome(&approval{Approval: Approval{Kind: c.kind, ID: "bg7", RequestExpiresAt: lapsed}, decision: c.d}, now)
 		if got != c.want || strings.Contains(got, "\n") {
 			t.Errorf("%s %s: %q, want %q", c.kind, c.d.Status, got, c.want)
 		}
@@ -156,7 +156,7 @@ func TestAScopedGrantIsShownByItsScope(t *testing.T) {
 	if got := take(t, s, "one"); got != want {
 		t.Fatalf("heard %q, want %q", got, want)
 	}
-	denied := approvalOutcome(&approval{Approval: a, decision: Decision{Status: ApprovalDenied, DecidedBy: "n"}}, time.Now())
+	denied := grantOutcome(&approval{Approval: a, decision: Decision{Status: ApprovalDenied, DecidedBy: "n"}}, time.Now())
 	if denied != "ssh upstairspc request denied by n." {
 		t.Fatalf("denied: %q", denied)
 	}

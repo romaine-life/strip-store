@@ -77,12 +77,13 @@ func (s *Store) Deliver(n records.Note, d records.Delivery, problem string) (boo
 	}
 	landed := d.Done && !r.delivery.Done
 	if d.Done && r.delivery.Done {
-		d.Quiet = r.delivery.Quiet
+		d.Quiet, d.Continues = r.delivery.Quiet, r.delivery.Continues
 	}
 	if landed {
 		r.told = nil
 		continues := r.owner != "" && s.continues[r.owner]
-		d.Quiet = !continues
+		// The release record says a session that chose to go on did (ATC-295).
+		d.Quiet, d.Continues = !continues, continues
 		if d.Quiet && r.owner != "" {
 			r.hear(r.owner)
 		}
@@ -108,7 +109,7 @@ func (s *Store) Deliver(n records.Note, d records.Delivery, problem string) (boo
 // none of its own, it is the first PR it waits on from outside, as a remote wait
 // (wait.go), which it opted into. A grant it
 // asked Nelson for comes before all of them, since the session can't go on without his
-// decision (approval.go); a continue request isn't one, as it holds nothing (ATC-267).
+// decision (approval.go).
 func (s *Store) Waiting(session string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -16,10 +16,9 @@ import (
 // through Wake only with what it has to fix, or that the PR closed without landing. A clean
 // landing wakes nobody (AGT-83): strip-owner comments the release record on the work
 // package and closes it once none of its PRs is still in flight (ticketrecord.go), and the
-// session's window is alerted once its last PR in flight lands. A session that has to go
-// on after landing asks Nelson to let it continue (approval.go); approved, it is woken once
-// its PRs have all landed, with every release record together, and its work package is
-// left open.
+// session's window is alerted once its last PR in flight lands. A session with more to do
+// after landing chooses to continue (Continue, ATC-295): it is woken once its PRs have
+// all landed, with every release record together, and its work package is left open.
 
 const landSchema = `
 CREATE TABLE IF NOT EXISTS landing (
@@ -156,8 +155,8 @@ func (s *Store) loadLanding() error {
 	return continuing.Err()
 }
 
-// setContinue records whether session goes on after its PRs land: from Nelson approving
-// its continue request until the wake that tells it they all landed. Callers hold mu.
+// setContinue records whether session goes on after its PRs land: from its choosing to
+// continue until the wake that tells it they all landed. Callers hold mu.
 func (s *Store) setContinue(session string, on bool) error {
 	var err error
 	if on {
@@ -176,8 +175,27 @@ func (s *Store) setContinue(session string, on bool) error {
 	return nil
 }
 
-// Continues says whether session goes on after its PRs land (an approved continue
-// request): it is woken once they all have, and its window isn't alerted.
+// Continue has session go on once its PRs land (ATC-295, Nelson: "i don't mind if they
+// feel like continuing, they can"): the session chooses it, so nothing is filed or
+// approved. It is woken once they all have, with every release record together, and their
+// work package is left open; that wake ends it. It says what the session will hear.
+func (s *Store) Continue(session string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.setContinue(session, true); err != nil {
+		return "", err
+	}
+	if s.ownsInFlight(session) {
+		return ContinueLine, nil
+	}
+	return "This session has no PR in flight: " + ContinueLine, nil
+}
+
+// ContinueLine is what a session that chose to continue hears it will get.
+const ContinueLine = "strip-owner wakes this session once its PRs have all landed, with their release records together, and leaves their work package open."
+
+// Continues says whether session goes on after its PRs land (it chose to continue): it
+// is woken once they all have, and its window isn't alerted.
 func (s *Store) Continues(session string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

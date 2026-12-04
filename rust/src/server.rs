@@ -11,9 +11,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use strip_protocol::gostr::path_base;
 use strip_protocol::{
-    AccountReading, ApprovalRequest, Check, ConversationRef, GiveRequest, HoldRequest,
-    LEVEL_MEDIUM, Mark, Note, OwnRequest, RemoteWaitRequest, Request, RerunRequest, Response,
-    SaveRequest, WaitRequest, table_cell,
+    AccountReading, ApprovalRequest, Check, ContinueRequest, ConversationRef, GiveRequest,
+    HoldRequest, LEVEL_MEDIUM, Mark, Note, OwnRequest, RemoteWaitRequest, Request, RerunRequest,
+    Response, SaveRequest, WaitRequest, table_cell,
 };
 
 type Hook<A, R> = Arc<dyn Fn(A) -> R + Send + Sync>;
@@ -252,6 +252,16 @@ impl Server {
             "remote-wait" => {
                 let r: RemoteWaitRequest = decode(params)?;
                 js(&(h.remote_wait)(r)?)
+            }
+            "continue" => {
+                let r: ContinueRequest = decode(params)?;
+                if r.session.is_empty() {
+                    return Err(Error(
+                        "continuing is a session's: run it in a Claude or Codex conversation"
+                            .to_string(),
+                    ));
+                }
+                js(&st.choose_continue(&r.session)?)
             }
             "approval" => {
                 let r: ApprovalRequest = decode(params)?;

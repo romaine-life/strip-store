@@ -5,13 +5,14 @@ use crate::Error;
 use strip_protocol::{GiveRequest, Note, OwnRequest, RemoteWaitRequest, RerunRequest};
 
 /// The requests a Low peer may make.
-pub(crate) const LOW_METHODS: [&str; 18] = [
+pub(crate) const LOW_METHODS: [&str; 19] = [
     "note",
     "land",
     "own",
     "give",
     "rerun",
     "remote-wait",
+    "continue",
     "approval",
     "conversation",
     "save",

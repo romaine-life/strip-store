@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"forgejo.romaine.life/romaine-life/strip-protocol"
 )
@@ -42,84 +41,88 @@ func deliverPR(t *testing.T, s *Store, n records.Note, ticket string) {
 	}
 }
 
-// approveContinue has Nelson approve session's continue request, which holds nothing
-// beyond what the session waited on already and is never told (ATC-267).
-func approveContinue(t *testing.T, s *Store, session string) {
+// chooseContinue has session choose to go on after its PRs land (ATC-295), which holds
+// nothing beyond what it waited on already and wakes nobody now.
+func chooseContinue(t *testing.T, s *Store, session string) {
 	t.Helper()
 	before := s.Waiting(session)
-	a := Approval{Kind: records.ApprovalContinue, ID: "ct1", ApproveURL: "https://auth.romaine.life/continue/ct1", Reason: "a follow-up needs it live"}
-	if err := s.AddApproval(session, a, 100); err != nil {
+	if _, err := s.Continue(session); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.Waiting(session); got != before {
-		t.Fatalf("held on %q while the request is pending, not %q", got, before)
-	}
-	if news, err := s.Decide(a, Decision{Status: ApprovalApproved, DecidedBy: "nelson@romaine.life"}); !news || err != nil {
-		t.Fatal(news, err)
+		t.Fatalf("held on %q after choosing to continue, not %q", got, before)
 	}
 	if got := take(t, s, session); got != "" {
-		t.Fatalf("an approval woke the session: %q", got)
+		t.Fatalf("choosing to continue woke the session: %q", got)
 	}
 	if !s.Continues(session) {
-		t.Fatal("an approved request doesn't continue")
+		t.Fatal("the session doesn't continue")
 	}
 }
 
-// A continue request waits above the session (ATC-267): pending, its window gets it to
-// put to Nelson, but it holds the session on nothing and no held block shows it, and
-// approved it goes without a word, through a restart too.
-func TestAContinueRequestHoldsNothingAndItsApprovalIsUntold(t *testing.T) {
+// A session chooses to continue with no one to approve it, and hears what it will get:
+// said as it stands, with a PR in flight or none yet (ATC-295).
+func TestContinuingSaysWhatTheSessionWillHear(t *testing.T) {
+	s := landingStore(t, filepath.Join(t.TempDir(), "state.db"))
+	server := NewServer(s)
+	said, err := server.Dispatch("continue", json.RawMessage(`{"session":"one"}`))
+	if err != nil || said != "This session has no PR in flight: "+ContinueLine {
+		t.Fatalf("%q %v", said, err)
+	}
+	handedPR(t, s, "two", 1)
+	if said, err := s.Continue("two"); err != nil || said != ContinueLine {
+		t.Fatalf("%q %v", said, err)
+	}
+	if !s.Continues("one") || !s.Continues("two") {
+		t.Fatal("a session that chose to continue doesn't")
+	}
+	if _, err := server.Dispatch("continue", json.RawMessage(`{}`)); err == nil {
+		t.Fatal("a continue with no session was taken")
+	}
+	if len(s.approvals) != 0 {
+		t.Fatalf("continuing filed %+v", s.approvals)
+	}
+}
+
+// A request to continue kept from when Nelson approved them (AGT-83, ATC-267) is taken
+// as the session's choice as the store opens: pending or approved, the session continues;
+// refused, it doesn't; and none is followed, held on or told (ATC-295).
+func TestAContinueRequestKeptFromBeforeIsTheSessionsChoice(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	s := landingStore(t, path)
-	a := Approval{Kind: records.ApprovalContinue, ID: "ct3", ApproveURL: "https://auth.romaine.life/continue/ct3", Reason: "why"}
-	if err := s.AddApproval("one", a, 100); err != nil {
-		t.Fatal(err)
+	for i, c := range []struct {
+		session string
+		d       Decision
+	}{{"pending", Decision{}}, {"approved", Decision{Status: ApprovalApproved}}, {"denied", Decision{Status: ApprovalDenied}}} {
+		a := Approval{Kind: "continue", ID: "ct" + c.session, Reason: "why"}
+		if err := s.AddApproval(c.session, a, int64(i)); err != nil {
+			t.Fatal(err)
+		}
+		if c.d.Decided() {
+			if _, err := s.Decide(a, c.d); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	s.Close()
-	s = landingStore(t, path)
-	server := NewServer(s)
-	if got := s.Waiting("one"); got != "" {
-		t.Fatalf("held on %q", got)
-	}
-	if got := server.WaitingOn("one", time.Now()); got != "" {
-		t.Fatalf("held block %q", got)
-	}
-	var sent Approval
-	if err := json.Unmarshal([]byte(s.WindowApproval("one")), &sent); err != nil || sent != a {
-		t.Fatalf("the window gets %+v %v", sent, err)
-	}
-	if pending := s.PendingApprovals(); len(pending) != 1 || pending[0].Approval != a {
-		t.Fatalf("pending %+v", pending)
-	}
-	if news, err := s.Decide(a, Decision{Status: ApprovalApproved, DecidedBy: "n"}); !news || err != nil {
-		t.Fatal(news, err)
-	}
-	s.Close()
-	s = landingStore(t, path)
-	if got := take(t, s, "one"); got != "" {
-		t.Fatalf("heard %q", got)
-	}
-	if got := s.WindowApproval("one"); got != "" {
-		t.Fatalf("the window still gets %q", got)
-	}
-	if len(s.approvals) != 0 || !s.Continues("one") {
-		t.Fatalf("kept %+v, continues %v", s.approvals, s.Continues("one"))
-	}
-
-	// Beside a request that does hold it, only that one holds it and shows.
 	bg := Approval{Kind: records.ApprovalBreakGlass, ID: "bg9", Reason: "r"}
-	ct := Approval{Kind: records.ApprovalContinue, ID: "ct4", Reason: "r"}
-	if err := s.AddApproval("two", ct, 1); err != nil {
+	if err := s.AddApproval("pending", bg, 9); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.AddApproval("two", bg, 2); err != nil {
-		t.Fatal(err)
+	s.Close()
+	s = landingStore(t, path)
+	for session, want := range map[string]bool{"pending": true, "approved": true, "denied": false} {
+		if s.Continues(session) != want {
+			t.Errorf("%s continues %v", session, !want)
+		}
 	}
-	if got := s.Waiting("two"); got != "break-glass approval" {
+	if len(s.approvals) != 1 || s.approvals[bg.Key()] == nil {
+		t.Fatalf("kept %+v", s.approvals)
+	}
+	if got := s.Waiting("pending"); got != "break-glass approval" {
 		t.Fatalf("held on %q", got)
 	}
-	if got := NewServer(s).WaitingOn("two", time.Now()); !strings.HasPrefix(got, "**Break-glass requested**") {
-		t.Fatalf("held block %q", got)
+	if got := take(t, s, "denied"); got != "" {
+		t.Fatalf("a refused request was told: %q", got)
 	}
 }
 
@@ -241,7 +244,7 @@ func TestAPRClosedWithoutLandingStillWakes(t *testing.T) {
 func TestAContinuingSessionIsWokenOnceWithEveryReleaseRecord(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	s := landingStore(t, path)
-	approveContinue(t, s, "one")
+	chooseContinue(t, s, "one")
 	first, second := handedPR(t, s, "one", 1), handedPR(t, s, "one", 2)
 	s.Close()
 	s = landingStore(t, path)
@@ -267,6 +270,9 @@ func TestAContinuingSessionIsWokenOnceWithEveryReleaseRecord(t *testing.T) {
 	posts := strings.Split(tell.Text, "\n\n**Release complete**")
 	if len(posts) != 2 || !strings.HasPrefix(posts[0], "**Release complete**") || !strings.Contains(posts[0], "v1.0.1") || !strings.Contains(posts[1], "v1.0.2") {
 		t.Fatalf("not both records, first handed over first: %q", tell.Text)
+	}
+	if !strings.Contains(posts[0], "| continues |") || !strings.Contains(posts[1], "| continues |") {
+		t.Fatalf("a record doesn't say the session continues: %q", tell.Text)
 	}
 	if told, err := s.Told(tell); !told || err != nil {
 		t.Fatal(told, err)
@@ -294,42 +300,16 @@ func TestAContinuingSessionIsWokenOnceWithEveryReleaseRecord(t *testing.T) {
 	}
 }
 
-// A continue approved after a PR landed doesn't bring that landing back.
-func TestAContinueApprovedLaterDoesntReplayALanding(t *testing.T) {
+// Choosing to continue after a PR landed doesn't bring that landing back.
+func TestContinuingLaterDoesntReplayALanding(t *testing.T) {
 	s := landingStore(t, filepath.Join(t.TempDir(), "state.db"))
 	deliverPR(t, s, handedPR(t, s, "one", 1), quietTicket)
-	approveContinue(t, s, "one")
+	chooseContinue(t, s, "one")
 	if got := take(t, s, "one"); got != "" {
 		t.Fatalf("heard %q of a landing from before the continue", got)
 	}
 	deliverPR(t, s, handedPR(t, s, "one", 2), quietTicket)
 	if got := take(t, s, "one"); !strings.Contains(got, "v1.0.2") || strings.Contains(got, "v1.0.1") {
 		t.Fatalf("heard %q", got)
-	}
-}
-
-// A continue request refused, or never decided, leaves the session as any other, told
-// that its notes go on the work package now; one takes no minutes.
-func TestARefusedContinueSaysTheNotesGoOnTheWorkPackage(t *testing.T) {
-	s := landingStore(t, filepath.Join(t.TempDir(), "state.db"))
-	a := Approval{Kind: records.ApprovalContinue, ID: "ct2", Reason: "why"}
-	if err := s.AddApproval("one", a, 100); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Decide(a, Decision{Status: ApprovalDenied, DecidedBy: "nelson@romaine.life"}); err != nil {
-		t.Fatal(err)
-	}
-	if s.Continues("one") {
-		t.Fatal("a refused request continues")
-	}
-	want := "Continue after landing request denied by nelson@romaine.life." + continueRefused
-	if got := take(t, s, "one"); got != want {
-		t.Fatalf("heard %q, wanted %q", got, want)
-	}
-	if err := (records.ApprovalRequest{Session: "one", Kind: records.ApprovalContinue, Reason: "why", Minutes: 30}).Check(); err == nil {
-		t.Fatal("a continue request took minutes")
-	}
-	if err := (records.ApprovalRequest{Session: "one", Kind: records.ApprovalContinue, Reason: "why"}).Check(); err != nil {
-		t.Fatal(err)
 	}
 }

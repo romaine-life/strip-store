@@ -22,6 +22,9 @@ var lowMethods = map[string]bool{
 	// strip-owner rerun and wait: a failed release or CI run again on its forge, and a
 	// wait on another session's PR.
 	"rerun": true, "remote-wait": true,
+	// strip-owner continue: the session's own choice to be woken once its PRs land, which
+	// changes nothing but that.
+	"continue": true,
 	// strip-owner approval: a grant filed with romaine-auth, a program the owner names, with
 	// the kind, reason and minutes checked first (ApprovalRequest.Check) and passed as one
 	// argument each, so none becomes an option.

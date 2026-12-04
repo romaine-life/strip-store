@@ -11,8 +11,8 @@ import (
 // A PR delivered cleanly wakes nobody (AGT-83): its session handed it off with its notes
 // already on the work package its description links, so strip-owner puts the release
 // record there instead, as a comment, and closes the work package once none of the PRs
-// linking it is still in flight. One whose session continues (an approved continue
-// request) is commented on and left open, the session's to close. A record is kept here
+// linking it is still in flight. One whose session continues (it chose to, ATC-295)
+// is commented on and left open, the session's to close. A record is kept here
 // from the moment the PR is delivered until both are done, so a write OpenProject refused,
 // or a restart, leaves it to be tried again (owner/tickets.go).
 

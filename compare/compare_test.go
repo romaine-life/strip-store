@@ -117,6 +117,8 @@ func genOps(n int) []Op {
 			op.Op, op.Session = "wait", sessions[(i+2)%3]
 		case k < 89:
 			op.Op = "follow"
+		case k < 90:
+			op.Op, op.Session = "continue", pick(sessions...)
 		case k < 91:
 			op.Op, op.Session = "approval", pick(sessions...)
 			op.A = stripstore.Approval{Kind: pick(records.ApprovalBreakGlass, records.ApprovalAzure, records.ApprovalContinue), ID: fmt.Sprint(at), ApproveURL: "https://auth/a", RequestExpiresAt: at + 600, Reason: "why", Minutes: pick(0, 30)}
@@ -204,6 +206,9 @@ func apply(s *stripstore.Store, op Op) []string {
 			pending = append(pending, op.A)
 		}
 		return []string{errText(err)}
+	case "continue":
+		said, err := s.Continue(op.Session)
+		return []string{said, errText(err)}
 	case "decide":
 		if len(pending) == 0 {
 			return []string{"none"}

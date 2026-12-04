@@ -150,12 +150,11 @@ impl Approval {
         format!("approval {} {}", self.kind, self.id)
     }
     /// The grant in words: a scoped grant's scope first and alone ("ssh upstairspc",
-    /// ATC-293), "Break-glass" for one with none, "Azure access" or "Continue after landing".
+    /// ATC-293), "Break-glass" for one with none, or "Azure access".
     fn what(&self) -> &str {
         match self.kind.as_str() {
             strip_protocol::APPROVAL_BREAK_GLASS if !self.scope.is_empty() => &self.scope,
             strip_protocol::APPROVAL_AZURE => "Azure access",
-            strip_protocol::APPROVAL_CONTINUE => "Continue after landing",
             _ => "Break-glass",
         }
     }
@@ -617,6 +616,18 @@ impl Store {
         Ok(())
     }
 
+    /// Has session go on once its PRs land (ATC-295): it chooses it, so nothing is filed
+    /// or approved. It is woken once they all have, with every release record together,
+    /// and their work package is left open; that wake ends it. Says what it will hear.
+    pub fn choose_continue(&self, session: &str) -> Result<String, Error> {
+        let mut s = self.lock();
+        s.set_continue(session, true)?;
+        if s.owns_in_flight(session) {
+            return Ok(CONTINUE_LINE.to_string());
+        }
+        Ok(format!("This session has no PR in flight: {CONTINUE_LINE}"))
+    }
+
     /// Whether session goes on after its PRs land.
     pub fn continues(&self, session: &str) -> bool {
         self.lock().continues.contains(session)
@@ -948,10 +959,13 @@ impl Store {
         let landed = d.done && !r.delivery.done;
         if d.done && r.delivery.done {
             d.quiet = r.delivery.quiet;
+            d.continues = r.delivery.continues;
         }
         if landed {
             r.told.clear();
+            // The release record says a session that chose to go on did (ATC-295).
             d.quiet = !continues;
+            d.continues = continues;
             if d.quiet && !r.owner.is_empty() {
                 let owner = r.owner.clone();
                 r.hear(&owner);
@@ -1150,11 +1164,12 @@ impl Store {
             params![d.status, d.decided_by, d.grant_expires_at, a.kind, a.id],
         ))?;
         let r = s.approvals.get_mut(&key).unwrap();
-        r.decision = d.clone();
-        let (kind, session) = (r.a.kind.clone(), r.session.clone());
-        if kind == strip_protocol::APPROVAL_CONTINUE && d.status == APPROVAL_APPROVED {
-            // An approved continue request goes untold: the wake it asked for is the
-            // session's next word of it (ATC-267).
+        r.decision = d;
+        if r.a.kind == crate::store::APPROVAL_CONTINUE && r.decision.status == APPROVAL_APPROVED {
+            // A continue request approved goes on as the session's choice, untold, as one
+            // kept from before does. Only strip-owner's tests from before ATC-295 still
+            // file one; this goes once they don't.
+            let session = r.session.clone();
             s.set_continue(&session, true)?;
             sqlr(s.db.execute(
                 "DELETE FROM approvals WHERE kind = ? AND id = ?",
@@ -1316,7 +1331,7 @@ impl Store {
         let s = self.lock();
         let mut posts = Vec::new();
         let mut rows = Vec::new();
-        for a in pending_for(&s, session).into_iter().filter(|a| a.holds()) {
+        for a in pending_for(&s, session) {
             posts.push(approval_post(&a.a, now));
             rows.push(format!(
                 "| {} | waiting for Nelson's decision |",
@@ -1503,7 +1518,7 @@ fn pending_for<'a>(s: &'a Inner, session: &str) -> Vec<&'a ApprovalRec> {
 fn approval_hold(s: &Inner, session: &str) -> String {
     pending_for(s, session)
         .into_iter()
-        .find(|a| a.holds())
+        .next()
         .map(|a| format!("{} approval", a.a.kind))
         .unwrap_or_default()
 }
@@ -1537,7 +1552,7 @@ fn approval_next(s: &Inner, session: &str, now: &gotime::Time) -> Option<Tell> {
     let first = first?;
     Some(Tell {
         session: session.to_string(),
-        text: approval_outcome(first, now),
+        text: grant_outcome(first, now),
         key: first.a.key(),
         approval: true,
         ..Tell::default()
@@ -1559,17 +1574,11 @@ fn approval_told(s: &mut Inner, t: &Tell) -> Result<bool, Error> {
     Ok(true)
 }
 
-pub(crate) const CONTINUE_REFUSED: &str = " A clean landing closes the PR's work package and doesn't wake this session: its notes go on the work package now.";
+/// What a session that chose to continue hears it will get.
+pub const CONTINUE_LINE: &str = "strip-owner wakes this session once its PRs have all landed, with their release records together, and leaves their work package open.";
 
-pub(crate) fn approval_outcome(a: &ApprovalRec, now: &gotime::Time) -> String {
-    let mut line = grant_outcome(a, now);
-    if a.a.kind == strip_protocol::APPROVAL_CONTINUE && a.decision.status != APPROVAL_APPROVED {
-        line += CONTINUE_REFUSED;
-    }
-    line
-}
-
-fn grant_outcome(a: &ApprovalRec, now: &gotime::Time) -> String {
+/// The one line a session hears of its request's decision.
+pub(crate) fn grant_outcome(a: &ApprovalRec, now: &gotime::Time) -> String {
     let (what, d) = (a.a.what(), &a.decision);
     let by = if d.decided_by.is_empty() {
         String::new()
@@ -1578,11 +1587,6 @@ fn grant_outcome(a: &ApprovalRec, now: &gotime::Time) -> String {
     };
     match d.status.as_str() {
         APPROVAL_APPROVED => {
-            if a.a.kind == strip_protocol::APPROVAL_CONTINUE {
-                return format!(
-                    "{what} approved{by}: strip-owner wakes this session once, when its PRs have all landed, with their release records together, and leaves their work package open."
-                );
-            }
             let mut line = format!("{what} approved{by}");
             if d.grant_expires_at > 0 {
                 line += &format!(" until {}", clock_at(d.grant_expires_at, now));

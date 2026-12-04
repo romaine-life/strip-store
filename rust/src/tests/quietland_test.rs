@@ -3,12 +3,12 @@
 
 use super::land_test::{landing_store, take};
 use super::*;
-use crate::api::CONTINUE_REFUSED;
 use crate::{
-    APPROVAL_APPROVED, APPROVAL_DENIED, Approval, Decision, LANDED_KEY, Server, TicketRecord,
+    APPROVAL_APPROVED, APPROVAL_DENIED, Approval, CONTINUE_LINE, Decision, LANDED_KEY, Server,
+    TicketRecord,
 };
 use std::sync::Arc;
-use strip_protocol::{APPROVAL_BREAK_GLASS, APPROVAL_CONTINUE, ApprovalRequest, Delivery, Target};
+use strip_protocol::{APPROVAL_BREAK_GLASS, Delivery, Target};
 
 const QUIET_TICKET: &str = "https://openproject.home.romaine.life/wp/AGT-83";
 
@@ -53,103 +53,104 @@ fn deliver_pr(s: &Store, n: &Note, ticket: &str) {
     assert!(s.deliver(&merged, done, "").unwrap(), "no news");
 }
 
-/// Has Nelson approve session's continue request, which holds nothing beyond what the
-/// session waited on already and is never told (ATC-267).
-fn approve_continue(s: &Store, session: &str) {
+/// Has session choose to go on after its PRs land (ATC-295), which holds nothing beyond
+/// what it waited on already and wakes nobody now.
+fn choose_continue(s: &Store, session: &str) {
     let before = s.waiting(session);
-    let a = Approval {
-        kind: APPROVAL_CONTINUE.into(),
-        id: "ct1".into(),
-        approve_url: "https://auth.romaine.life/continue/ct1".into(),
-        reason: "a follow-up needs it live".into(),
-        ..Approval::default()
-    };
-    s.add_approval(session, a.clone(), 100).unwrap();
+    s.choose_continue(session).unwrap();
     assert_eq!(
         s.waiting(session),
         before,
-        "held while the request is pending"
+        "held after choosing to continue"
     );
-    let d = Decision {
-        status: APPROVAL_APPROVED.into(),
-        decided_by: "nelson@romaine.life".into(),
-        ..Decision::default()
-    };
-    assert!(s.decide(&a, d).unwrap(), "no news");
-    assert_eq!(take(s, session), "", "an approval woke the session");
-    assert!(s.continues(session), "an approved request doesn't continue");
+    assert_eq!(
+        take(s, session),
+        "",
+        "choosing to continue woke the session"
+    );
+    assert!(s.continues(session), "the session doesn't continue");
 }
 
-/// A continue request waits above the session (ATC-267): pending, its window gets it to
-/// put to Nelson, but it holds the session on nothing and no held block shows it, and
-/// approved it goes without a word, through a restart too.
+/// A session chooses to continue with no one to approve it, and hears what it will get:
+/// said as it stands, with a PR in flight or none yet (ATC-295).
 #[test]
-fn a_continue_request_holds_nothing_and_its_approval_is_untold() {
+fn continuing_says_what_the_session_will_hear() {
+    let t = Temp::new();
+    let s = Arc::new(landing_store(&t.join(&["state.db"])));
+    let server = Server::new(s.clone());
+    let said = server
+        .dispatch("continue", br#"{"session":"one"}"#)
+        .unwrap();
+    let said: String = gojson::unmarshal(&said).unwrap();
+    assert_eq!(
+        said,
+        format!("This session has no PR in flight: {CONTINUE_LINE}")
+    );
+    handed_pr(&s, "two", 1);
+    assert_eq!(s.choose_continue("two").unwrap(), CONTINUE_LINE);
+    assert!(
+        s.continues("one") && s.continues("two"),
+        "a session that chose to continue doesn't"
+    );
+    assert!(
+        server.dispatch("continue", b"{}").is_err(),
+        "a continue with no session was taken"
+    );
+    assert!(s.lock().approvals.is_empty(), "continuing filed a request");
+}
+
+/// A request to continue kept from when Nelson approved them (AGT-83, ATC-267) is taken as
+/// the session's choice as the store opens: pending or approved, the session continues;
+/// refused, it doesn't; and none is followed, held on or told (ATC-295).
+#[test]
+fn a_continue_request_kept_from_before_is_the_sessions_choice() {
     let t = Temp::new();
     let path = t.join(&["state.db"]);
     let s = landing_store(&path);
-    let a = Approval {
-        kind: APPROVAL_CONTINUE.into(),
-        id: "ct3".into(),
-        approve_url: "https://auth.romaine.life/continue/ct3".into(),
-        reason: "why".into(),
-        ..Approval::default()
-    };
-    s.add_approval("one", a.clone(), 100).unwrap();
-    s.close().unwrap();
-    let s = Arc::new(landing_store(&path));
-    let server = Server::new(s.clone());
-    assert_eq!(s.waiting("one"), "", "held");
-    assert_eq!(
-        server.waiting_on("one", &gotime::Time::now().local()),
-        "",
-        "held block"
-    );
-    let sent: Approval = gojson::unmarshal(s.window_approval("one").as_bytes()).unwrap();
-    assert_eq!(sent, a, "the window gets");
-    let pending = s.pending_approvals();
-    assert!(
-        pending.len() == 1 && pending[0].approval == a,
-        "pending {pending:?}"
-    );
-    let d = Decision {
-        status: APPROVAL_APPROVED.into(),
-        decided_by: "n".into(),
-        ..Decision::default()
-    };
-    assert!(s.decide(&a, d).unwrap(), "no news");
-    drop(server);
-    let Ok(s) = Arc::try_unwrap(s) else {
-        panic!("the server kept the store")
-    };
-    s.close().unwrap();
-    let s = Arc::new(landing_store(&path));
-    assert_eq!(take(&s, "one"), "", "heard");
-    assert_eq!(s.window_approval("one"), "", "the window still gets it");
-    assert!(s.lock().approvals.is_empty(), "kept the request");
-    assert!(s.continues("one"), "doesn't continue");
-
-    // Beside a request that does hold it, only that one holds it and shows.
-    let ct = Approval {
-        kind: APPROVAL_CONTINUE.into(),
-        id: "ct4".into(),
-        reason: "r".into(),
-        ..Approval::default()
-    };
+    for (i, (session, status)) in [
+        ("pending", ""),
+        ("approved", APPROVAL_APPROVED),
+        ("denied", APPROVAL_DENIED),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let a = Approval {
+            kind: "continue".into(),
+            id: format!("ct{session}"),
+            reason: "why".into(),
+            ..Approval::default()
+        };
+        s.add_approval(session, a.clone(), i as i64).unwrap();
+        if !status.is_empty() {
+            let d = Decision {
+                status: status.into(),
+                ..Decision::default()
+            };
+            s.decide(&a, d).unwrap();
+        }
+    }
     let bg = Approval {
         kind: APPROVAL_BREAK_GLASS.into(),
         id: "bg9".into(),
         reason: "r".into(),
         ..Approval::default()
     };
-    s.add_approval("two", ct, 1).unwrap();
-    s.add_approval("two", bg, 2).unwrap();
-    assert_eq!(s.waiting("two"), "break-glass approval");
-    let post = Server::new(s.clone()).waiting_on("two", &gotime::Time::now().local());
-    assert!(
-        post.starts_with("**Break-glass requested**"),
-        "held block {post:?}"
-    );
+    s.add_approval("pending", bg.clone(), 9).unwrap();
+    s.close().unwrap();
+    let s = landing_store(&path);
+    for (session, want) in [("pending", true), ("approved", true), ("denied", false)] {
+        assert_eq!(s.continues(session), want, "{session} continues");
+    }
+    {
+        let inner = s.lock();
+        assert!(
+            inner.approvals.len() == 1 && inner.approvals.contains_key(&bg.key()),
+            "kept the wrong requests"
+        );
+    }
+    assert_eq!(s.waiting("pending"), "break-glass approval");
+    assert_eq!(take(&s, "denied"), "", "a refused request was told");
 }
 
 fn ticket_records(s: &Store) -> Vec<TicketRecord> {
@@ -276,7 +277,7 @@ fn a_continuing_session_is_woken_once_with_every_release_record() {
     let t = Temp::new();
     let path = t.join(&["state.db"]);
     let s = landing_store(&path);
-    approve_continue(&s, "one");
+    choose_continue(&s, "one");
     let (first, second) = (handed_pr(&s, "one", 1), handed_pr(&s, "one", 2));
     s.close().unwrap();
     let s = landing_store(&path);
@@ -306,6 +307,11 @@ fn a_continuing_session_is_woken_once_with_every_release_record() {
         "not both records, first handed over first: {:?}",
         tell.text
     );
+    assert!(
+        posts[0].contains("| continues |") && posts[1].contains("| continues |"),
+        "a record doesn't say the session continues: {:?}",
+        tell.text
+    );
     assert!(s.told(&tell).unwrap());
     assert!(!s.continues("one"), "the continue outlived its wake");
     assert_eq!(take(&s, "one"), "", "heard after the one wake");
@@ -323,13 +329,13 @@ fn a_continuing_session_is_woken_once_with_every_release_record() {
     assert_eq!(s.alert_for(&third), "one");
 }
 
-/// A continue approved after a PR landed doesn't bring that landing back.
+/// Choosing to continue after a PR landed doesn't bring that landing back.
 #[test]
-fn a_continue_approved_later_doesnt_replay_a_landing() {
+fn continuing_later_doesnt_replay_a_landing() {
     let t = Temp::new();
     let s = landing_store(&t.join(&["state.db"]));
     deliver_pr(&s, &handed_pr(&s, "one", 1), QUIET_TICKET);
-    approve_continue(&s, "one");
+    choose_continue(&s, "one");
     assert_eq!(
         take(&s, "one"),
         "",
@@ -341,37 +347,4 @@ fn a_continue_approved_later_doesnt_replay_a_landing() {
         got.contains("v1.0.2") && !got.contains("v1.0.1"),
         "heard {got:?}"
     );
-}
-
-/// A continue request refused, or never decided, leaves the session as any other, told that
-/// its notes go on the work package now; one takes no minutes.
-#[test]
-fn a_refused_continue_says_the_notes_go_on_the_work_package() {
-    let t = Temp::new();
-    let s = landing_store(&t.join(&["state.db"]));
-    let a = Approval {
-        kind: APPROVAL_CONTINUE.into(),
-        id: "ct2".into(),
-        reason: "why".into(),
-        ..Approval::default()
-    };
-    s.add_approval("one", a.clone(), 100).unwrap();
-    let d = Decision {
-        status: APPROVAL_DENIED.into(),
-        decided_by: "nelson@romaine.life".into(),
-        ..Decision::default()
-    };
-    s.decide(&a, d).unwrap();
-    assert!(!s.continues("one"), "a refused request continues");
-    let want =
-        format!("Continue after landing request denied by nelson@romaine.life.{CONTINUE_REFUSED}");
-    assert_eq!(take(&s, "one"), want);
-    let req = |minutes: i64| ApprovalRequest {
-        session: "one".into(),
-        kind: APPROVAL_CONTINUE.into(),
-        reason: "why".into(),
-        minutes,
-    };
-    assert!(req(30).check().is_err(), "a continue request took minutes");
-    req(0).check().unwrap();
 }

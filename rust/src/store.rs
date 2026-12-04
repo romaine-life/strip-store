@@ -252,13 +252,11 @@ impl ApprovalRec {
     pub(crate) fn pending(&self) -> bool {
         !self.decision.decided()
     }
-
-    /// Says a pending request holds its session: every kind but continue, which waits
-    /// above the session (ATC-267).
-    pub(crate) fn holds(&self) -> bool {
-        self.a.kind != strip_protocol::APPROVAL_CONTINUE
-    }
 }
+
+/// The kind a request to go on after landing had before a session chose it itself
+/// (ATC-295).
+pub(crate) const APPROVAL_CONTINUE: &str = "continue";
 
 /// The state in memory and the database, under the store's lock.
 pub(crate) struct Inner {
@@ -874,6 +872,21 @@ impl Inner {
             .map_err(sql)?;
         drop(st);
         for a in recs {
+            if a.a.kind == APPROVAL_CONTINUE {
+                // Kept from before a session chose it itself (ATC-295): one pending or
+                // approved continues its session, as it asked, and every one goes, a
+                // refused one untold.
+                if a.pending() || a.decision.status == crate::APPROVAL_APPROVED {
+                    self.set_continue(&a.session, true)?;
+                }
+                self.db
+                    .execute(
+                        "DELETE FROM approvals WHERE kind = ? AND id = ?",
+                        params![a.a.kind, a.a.id],
+                    )
+                    .map_err(sql)?;
+                continue;
+            }
             self.approvals.insert(a.a.key(), a);
         }
         Ok(())
