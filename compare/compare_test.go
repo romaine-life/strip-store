@@ -118,7 +118,7 @@ func genOps(n int) []Op {
 		case k < 89:
 			op.Op = "follow"
 		case k < 90:
-			op.Op, op.Session = "continue", pick(sessions...)
+			op.Op, op.Session, op.Note = "continue", pick(sessions...), prs[r.IntN(len(prs))]
 		case k < 91:
 			op.Op, op.Session = "approval", pick(sessions...)
 			op.A = stripstore.Approval{Kind: pick(records.ApprovalBreakGlass, records.ApprovalAzure, "continue"), ID: fmt.Sprint(at), ApproveURL: "https://auth/a", RequestExpiresAt: at + 600, Reason: "why", Minutes: pick(0, 30)}
@@ -207,7 +207,7 @@ func apply(s *stripstore.Store, op Op) []string {
 		}
 		return []string{errText(err)}
 	case "continue":
-		said, err := s.Continue(op.Session)
+		said, err := s.Continue(op.Session, op.Note)
 		return []string{said, errText(err)}
 	case "decide":
 		if len(pending) == 0 {
@@ -235,7 +235,7 @@ func apply(s *stripstore.Store, op Op) []string {
 func view(s *stripstore.Store) []string {
 	var out []string
 	now := time.Unix(base+86400, 0)
-	for _, session := range sessions {
+	for i, session := range sessions {
 		c := s.Conversation("c-"+session, session)
 		sort.SliceStable(c.PRs, func(i, j int) bool {
 			if c.PRs[i].Updated != c.PRs[j].Updated {
@@ -243,7 +243,7 @@ func view(s *stripstore.Store) []string {
 			}
 			return c.PRs[i].Key() < c.PRs[j].Key()
 		})
-		out = append(out, js(c), s.Waiting(session), js(s.Problems(session)), s.WindowApproval(session), fmt.Sprint(s.Continues(session)))
+		out = append(out, js(c), s.Waiting(session), js(s.Problems(session)), s.WindowApproval(session), fmt.Sprint(s.Continues(notes(i))))
 		phases := s.WaitingPhases(session)
 		var keys []string
 		for k, v := range phases {

@@ -142,7 +142,7 @@ fn apply(s: &Store, op: &Op, pending: &mut Vec<Approval>) -> Vec<String> {
             e(r)
         }
         "continue" => {
-            let r = s.choose_continue(&op.session);
+            let r = s.choose_continue(&op.session, &op.note);
             vec![r.clone().unwrap_or_default(), err_text(&r)]
         }
         "decide" => match pending.last() {
@@ -182,7 +182,7 @@ fn apply(s: &Store, op: &Op, pending: &mut Vec<Approval>) -> Vec<String> {
 fn view(s: &Store) -> Vec<String> {
     let mut out = Vec::new();
     let now = gotime::Time::unix(BASE + 86400, 0).local();
-    for session in SESSIONS {
+    for (i, session) in SESSIONS.iter().enumerate() {
         let mut c = s.conversation(&format!("c-{session}"), session);
         if let Some(prs) = c.prs.as_mut() {
             prs.sort_by(|a, b| {
@@ -200,7 +200,7 @@ fn view(s: &Store) -> Vec<String> {
         out.push(s.waiting(session));
         out.push(list(problems));
         out.push(s.window_approval(session));
-        out.push(s.continues(session).to_string());
+        out.push(s.continues(&notes(i)).to_string());
         let phases: Vec<String> = s
             .waiting_phases(session)
             .iter()

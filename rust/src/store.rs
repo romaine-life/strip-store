@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS landing (
 	key TEXT PRIMARY KEY, problem TEXT NOT NULL, delivery TEXT NOT NULL DEFAULT '',
 	problem_head TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS land_told (key TEXT NOT NULL, session TEXT NOT NULL, PRIMARY KEY (key, session));
-CREATE TABLE IF NOT EXISTS land_continue (session TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS land_continue_pr (key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS land_order (key TEXT PRIMARY KEY, handed INTEGER NOT NULL);
 DROP TABLE IF EXISTS land_alerts;";
 
@@ -347,6 +347,7 @@ impl Store {
         s.load_owners()?;
         s.load_waiters()?;
         s.load_approvals()?;
+        s.take_session_continues()?;
         s.load_accounts()?;
         s.load_ci_load()?;
         Ok(Store {
@@ -753,7 +754,7 @@ impl Inner {
         let continuing: Vec<String> = {
             let mut st = self
                 .db
-                .prepare("SELECT session FROM land_continue")
+                .prepare("SELECT key FROM land_continue_pr")
                 .map_err(sql)?;
             st.query_map([], |q| q.get(0))
                 .map_err(sql)?
@@ -874,10 +875,10 @@ impl Inner {
         for a in recs {
             if a.a.kind == APPROVAL_CONTINUE {
                 // Kept from before a session chose it itself (ATC-295): one pending or
-                // approved continues its session, as it asked, and every one goes, a
-                // refused one untold.
+                // approved continues its session on each PR it has in flight (SES-465),
+                // and every one goes, a refused one untold.
                 if a.pending() || a.decision.status == crate::APPROVAL_APPROVED {
-                    self.set_continue(&a.session, true)?;
+                    self.continue_in_flight(&a.session)?;
                 }
                 self.db
                     .execute(
@@ -1076,24 +1077,71 @@ impl Inner {
         Ok(true)
     }
 
-    pub(crate) fn set_continue(&mut self, session: &str, on: bool) -> Res<()> {
+    /// Records whether the session that owns the PR key names goes on once that PR lands:
+    /// from its choosing to continue on it until the wake that tells it the PR landed.
+    pub(crate) fn set_continue(&mut self, key: &str, on: bool) -> Res<()> {
         if on {
             self.db
                 .execute(
-                    "INSERT OR IGNORE INTO land_continue (session) VALUES (?)",
-                    params![session],
+                    "INSERT OR IGNORE INTO land_continue_pr (key) VALUES (?)",
+                    params![key],
                 )
                 .map_err(sql)?;
-            self.continues.insert(session.to_string());
+            self.continues.insert(key.to_string());
         } else {
             self.db
-                .execute(
-                    "DELETE FROM land_continue WHERE session = ?",
-                    params![session],
-                )
+                .execute("DELETE FROM land_continue_pr WHERE key = ?", params![key])
                 .map_err(sql)?;
-            self.continues.remove(session);
+            self.continues.remove(key);
         }
+        Ok(())
+    }
+
+    /// Has session continue on each PR it owns still in flight.
+    pub(crate) fn continue_in_flight(&mut self, session: &str) -> Res<()> {
+        let keys: Vec<String> = self
+            .prs
+            .values()
+            .filter(|r| r.owner == session && r.in_flight())
+            .map(|r| r.key())
+            .collect();
+        for key in keys {
+            self.set_continue(&key, true)?;
+        }
+        Ok(())
+    }
+
+    /// Turns each continue kept from when a session chose it for all its PRs (ATC-295) into
+    /// one on each PR that session still has in flight (SES-465), and drops the table that
+    /// kept them. It runs once the PRs' owners are read.
+    fn take_session_continues(&mut self) -> Res<()> {
+        let n: i64 = self
+            .db
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'land_continue'",
+                [],
+                |q| q.get(0),
+            )
+            .map_err(sql)?;
+        if n == 0 {
+            return Ok(());
+        }
+        let sessions: Vec<String> = {
+            let mut st = self
+                .db
+                .prepare("SELECT session FROM land_continue")
+                .map_err(sql)?;
+            st.query_map([], |q| q.get(0))
+                .map_err(sql)?
+                .collect::<Result<_, _>>()
+                .map_err(sql)?
+        };
+        for session in sessions {
+            self.continue_in_flight(&session)?;
+        }
+        self.db
+            .execute("DROP TABLE land_continue", [])
+            .map_err(sql)?;
         Ok(())
     }
 

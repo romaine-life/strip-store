@@ -6,8 +6,8 @@ use rusqlite::{OptionalExtension, params};
 use std::collections::{BTreeMap, BTreeSet};
 use strip_protocol::gostr::path_base;
 use strip_protocol::{
-    AccountReading, CILoad, Check, Conversation, Delivery, FOR_CLAUDE, Note, Notice, RunEvent,
-    Timing, clock_at, code, head_title, link, new_notice,
+    AccountReading, CILoad, Check, Conversation, Delivery, Note, Notice, RunEvent, Timing,
+    clock_at, code, head_title, link, new_notice,
 };
 
 /// One unfinished PR and the sessions holding it.
@@ -60,37 +60,6 @@ impl Tell {
 
 /// The key of the one wake that tells a session that continues its PRs have all landed.
 pub const LANDED_KEY: &str = "landed";
-
-/// What the wake that tells a continuing session its PRs landed says it does next, in that
-/// wake's Claude rows: Nelson reads the release records in the window, and a session told
-/// only the records wrote him its own message repeating them (SES-465).
-pub const LANDED_NEXT: &str = concat!(
-    "Nelson reads these release records in this window, so a message saying what landed, or that you closed the work package, only repeats them. ",
-    "Do what this session continued for, and write him only what the records don't say. ",
-    "If what is left is closing the work package, put this session's notes on it, close it, and end the turn with no message."
-);
-
-/// The text of the wake that tells a continuing session its PRs have all landed: every
-/// release record, then their Claude rows and LANDED_NEXT. at-claude draws only what comes
-/// before a message's first for-claude line, so a record's Claude rows left in place would
-/// hide every record after it from Nelson.
-pub(crate) fn landed_wake(posts: &[String]) -> String {
-    let mut shown: Vec<&str> = Vec::with_capacity(posts.len());
-    let mut claude: Vec<String> = Vec::new();
-    for p in posts {
-        let (post, rest) = p.split_once(FOR_CLAUDE).unwrap_or((p, ""));
-        shown.push(post.trim());
-        if !rest.trim().is_empty() {
-            claude.push(rest.trim().to_string());
-        }
-    }
-    claude.push(format!("| | |\n|---|---|\n| next | {LANDED_NEXT} |"));
-    format!(
-        "{}\n\n{FOR_CLAUDE}\n\n{}",
-        shown.join("\n\n"),
-        claude.join("\n\n")
-    )
-}
 
 gojson::go_struct! {
     /// A topic's last applied ntfy message.
@@ -644,24 +613,42 @@ impl Store {
         if !to.is_empty() && !linked {
             r.links.insert(to.to_string(), String::new());
         }
-        Ok(())
+        // A continue on it was the giver's choice, not the new owner's (SES-465).
+        s.set_continue(&key, false)
     }
 
-    /// Has session go on once its PRs land (ATC-295): it chooses it, so nothing is filed
-    /// or approved. It is woken once they all have, with every release record together,
-    /// and their work package is left open; that wake ends it. Says what it will hear.
-    pub fn choose_continue(&self, session: &str) -> Result<String, Error> {
+    /// Has session go on once the PR n names lands (ATC-295): it chooses it, so nothing is
+    /// filed or approved. The PR must be one the session handed over and still in flight,
+    /// so a continue never outlives what it was for (SES-465). It is woken once every PR it
+    /// named has landed, with their release records together, and their work package is
+    /// left open; that wake ends it. Says what it will hear.
+    pub fn choose_continue(&self, session: &str, n: &Note) -> Result<String, Error> {
         let mut s = self.lock();
-        s.set_continue(session, true)?;
-        if s.owns_in_flight(session) {
-            return Ok(CONTINUE_LINE.to_string());
+        let key = n.key();
+        match s.prs.get(&key) {
+            Some(r) if r.land && r.owner != session => {
+                return Err(Error(
+                    "that PR isn't this session's: continue names a PR this session handed over"
+                        .to_string(),
+                ));
+            }
+            Some(r) if r.land && !r.in_flight() => {
+                return Err(Error(
+                    "that PR has finished: its release record is on its work package".to_string(),
+                ));
+            }
+            Some(r) if r.land => {}
+            _ => {
+                return Err(Error("strip-owner isn't landing that PR: continue names a PR this session handed over, once it is open".to_string()));
+            }
         }
-        Ok(format!("This session has no PR in flight: {CONTINUE_LINE}"))
+        s.set_continue(&key, true)?;
+        Ok(CONTINUE_LINE.to_string())
     }
 
-    /// Whether session goes on after its PRs land.
-    pub fn continues(&self, session: &str) -> bool {
-        self.lock().continues.contains(session)
+    /// Whether the PR n names has its session go on once it lands.
+    pub fn continues(&self, n: &Note) -> bool {
+        self.lock().continues.contains(&n.key())
     }
 
     /// The session whose window is alerted now the PR is delivered, "" for none.
@@ -837,7 +824,8 @@ impl Store {
             if r.owner != session || !r.land {
                 continue;
             }
-            flying = flying || r.in_flight();
+            let named = s.continues.contains(&r.key());
+            flying = flying || named && r.in_flight();
             let mut t = Tell {
                 session: session.to_string(),
                 key: r.key(),
@@ -852,7 +840,7 @@ impl Store {
             } else if r.done() && r.note.state != "merged" && !told {
                 t.text = s.finished(r);
                 return Ok(Some(t));
-            } else if r.done() && !r.delivering() && !told && s.continues.contains(session) {
+            } else if r.done() && !r.delivering() && !told && named {
                 landed.push(r);
             }
         }
@@ -868,7 +856,7 @@ impl Store {
             return Ok(Some(Tell {
                 session: session.to_string(),
                 key: LANDED_KEY.to_string(),
-                text: landed_wake(&posts),
+                text: posts.join("\n\n"),
                 landed: Some(landed.iter().map(|r| r.key()).collect()),
                 ..Tell::default()
             }));
@@ -914,13 +902,10 @@ impl Store {
                 r.hear(&t.session);
                 let r = r.clone();
                 s.write_landing(&r)?;
+                s.set_continue(key, false)?;
                 marked = true;
             }
-            if !marked {
-                return Ok(false);
-            }
-            s.set_continue(&t.session, false)?;
-            return Ok(true);
+            return Ok(marked);
         }
         let Some(r) = s.prs.get_mut(&t.key) else {
             return Ok(false);
@@ -938,6 +923,10 @@ impl Store {
         }
         r.hear(&t.session);
         let r = r.clone();
+        if t.done && r.note.state != "merged" && s.continues.contains(&r.key()) {
+            // Closed without landing: a continue on it has nothing left to wait for.
+            s.set_continue(&r.key(), false)?;
+        }
         s.write_landing(&r)?;
         Ok(true)
     }
@@ -975,7 +964,7 @@ impl Store {
             if !r.land {
                 return Ok(false);
             }
-            !r.owner.is_empty() && s.continues.contains(&r.owner)
+            !r.owner.is_empty() && s.continues.contains(&key)
         };
         let r = s.prs.get_mut(&key).unwrap();
         let news = marshal(&r.delivery)? != marshal(&d)? || r.problem != problem;
@@ -1594,7 +1583,7 @@ fn approval_told(s: &mut Inner, t: &Tell) -> Result<bool, Error> {
 }
 
 /// What a session that chose to continue hears it will get.
-pub const CONTINUE_LINE: &str = "strip-owner wakes this session once its PRs have all landed, with their release records together, and leaves their work package open.";
+pub const CONTINUE_LINE: &str = "strip-owner wakes this session once the PRs it named have all landed, with their release records together, and leaves their work package open. A PR it didn't name lands as any other, waking nobody.";
 
 /// The one line a session hears of its request's decision.
 pub(crate) fn grant_outcome(a: &ApprovalRec, now: &gotime::Time) -> String {

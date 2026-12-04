@@ -130,19 +130,23 @@ func (s *Store) loadApprovals() error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	return s.takeContinueRequests()
+	if err := s.takeContinueRequests(); err != nil {
+		return err
+	}
+	return s.takeSessionContinues()
 }
 
 // takeContinueRequests turns each request to go on after landing, kept from before a
 // session chose it itself (ATC-295), into that choice: one pending or approved continues
-// its session, as it asked, and every one goes, a refused one untold.
+// its session on each PR it has in flight (SES-465), and every one goes, a refused one
+// untold.
 func (s *Store) takeContinueRequests() error {
 	for _, a := range s.approvals {
 		if a.Kind != approvalContinue {
 			continue
 		}
 		if a.pending() || a.decision.Status == ApprovalApproved {
-			if err := s.setContinue(a.session, true); err != nil {
+			if err := s.continueInFlight(a.session); err != nil {
 				return err
 			}
 		}

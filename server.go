@@ -166,7 +166,7 @@ func (s *Server) Dispatch(method string, params json.RawMessage) (any, error) {
 		if r.Session == "" {
 			return nil, errors.New("continuing is a session's: run it in a Claude or Codex conversation")
 		}
-		return s.Store.Continue(r.Session)
+		return s.Store.Continue(r.Session, r.Note)
 	case "approval":
 		var r records.ApprovalRequest
 		if err := json.Unmarshal(params, &r); err != nil {

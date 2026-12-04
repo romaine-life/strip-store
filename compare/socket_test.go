@@ -97,7 +97,7 @@ func genCalls(t *testing.T, n int) []Call {
 		case k < 91:
 			c = Call{"approval", raw(t, records.ApprovalRequest{Session: session, Kind: pick(records.ApprovalBreakGlass, records.ApprovalAzure, "continue", "nonsense"), Reason: pick("why", ""), Minutes: int(r.IntN(2) * 30)})}
 		case k < 92:
-			c = Call{"continue", raw(t, records.ContinueRequest{Session: pick(session, "")})}
+			c = Call{"continue", raw(t, records.ContinueRequest{Note: note, Session: pick(session, "")})}
 		case k < 94:
 			c = Call{"nonsense", raw(t, nil)}
 		default:

@@ -41,13 +41,13 @@ func deliverPR(t *testing.T, s *Store, n records.Note, ticket string) {
 	}
 }
 
-// chooseContinue has session choose to go on after its PRs land (ATC-295), which holds
+// chooseContinue has session choose to go on once n lands (ATC-295, SES-465), which holds
 // nothing beyond what it waited on already and wakes nobody now.
-func chooseContinue(t *testing.T, s *Store, session string) {
+func chooseContinue(t *testing.T, s *Store, session string, n records.Note) {
 	t.Helper()
 	before := s.Waiting(session)
-	if _, err := s.Continue(session); err != nil {
-		t.Fatal(err)
+	if said, err := s.Continue(session, n); err != nil || said != ContinueLine {
+		t.Fatal(said, err)
 	}
 	if got := s.Waiting(session); got != before {
 		t.Fatalf("held on %q after choosing to continue, not %q", got, before)
@@ -55,28 +55,40 @@ func chooseContinue(t *testing.T, s *Store, session string) {
 	if got := take(t, s, session); got != "" {
 		t.Fatalf("choosing to continue woke the session: %q", got)
 	}
-	if !s.Continues(session) {
-		t.Fatal("the session doesn't continue")
+	if !s.Continues(n) {
+		t.Fatal("the PR doesn't continue")
 	}
 }
 
-// A session chooses to continue with no one to approve it, and hears what it will get:
-// said as it stands, with a PR in flight or none yet (ATC-295).
-func TestContinuingSaysWhatTheSessionWillHear(t *testing.T) {
+// A session chooses to continue with no one to approve it, naming a PR it handed over that
+// is still in flight: never one it doesn't own, one strip-owner isn't landing, one that
+// finished, or none (SES-465).
+func TestAContinueNamesAPRTheSessionHasInFlight(t *testing.T) {
 	s := landingStore(t, filepath.Join(t.TempDir(), "state.db"))
 	server := NewServer(s)
-	said, err := server.Dispatch("continue", json.RawMessage(`{"session":"one"}`))
-	if err != nil || said != "This session has no PR in flight: "+ContinueLine {
+	if _, err := server.Dispatch("continue", json.RawMessage(`{"session":"one"}`)); err == nil {
+		t.Fatal("a continue naming no PR was taken")
+	}
+	mine, theirs, landed := handedPR(t, s, "one", 1), handedPR(t, s, "two", 2), handedPR(t, s, "one", 3)
+	deliverPR(t, s, landed, quietTicket)
+	unhanded := records.Note{Host: "h", Repo: "o/r", Number: 4}
+	for _, n := range []records.Note{theirs, landed, unhanded} {
+		if said, err := s.Continue("one", n); err == nil {
+			t.Fatalf("continued on %s: %q", n.Key(), said)
+		}
+		if s.Continues(n) {
+			t.Fatalf("%s continues", n.Key())
+		}
+	}
+	params, _ := json.Marshal(records.ContinueRequest{Session: "one", Note: mine})
+	if said, err := server.Dispatch("continue", params); err != nil || said != ContinueLine {
 		t.Fatalf("%q %v", said, err)
 	}
-	handedPR(t, s, "two", 1)
-	if said, err := s.Continue("two"); err != nil || said != ContinueLine {
-		t.Fatalf("%q %v", said, err)
+	if !s.Continues(mine) || s.Continues(theirs) {
+		t.Fatal("not the PR named alone continues")
 	}
-	if !s.Continues("one") || !s.Continues("two") {
-		t.Fatal("a session that chose to continue doesn't")
-	}
-	if _, err := server.Dispatch("continue", json.RawMessage(`{}`)); err == nil {
+	params, _ = json.Marshal(records.ContinueRequest{Note: theirs})
+	if _, err := server.Dispatch("continue", params); err == nil {
 		t.Fatal("a continue with no session was taken")
 	}
 	if len(s.approvals) != 0 {
@@ -84,12 +96,44 @@ func TestContinuingSaysWhatTheSessionWillHear(t *testing.T) {
 	}
 }
 
+// A continue a session chose for all its PRs before they were named (ATC-295) is taken,
+// as the store opens, as one on each PR it still has in flight; the table that kept it
+// goes (SES-465).
+func TestASessionsContinueKeptFromBeforeNamesItsPRsInFlight(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	s := landingStore(t, path)
+	flying, landed, other := handedPR(t, s, "one", 1), handedPR(t, s, "one", 2), handedPR(t, s, "two", 3)
+	deliverPR(t, s, landed, quietTicket)
+	if _, err := s.db.Exec(`CREATE TABLE land_continue (session TEXT PRIMARY KEY); INSERT INTO land_continue (session) VALUES ('one')`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = landingStore(t, path)
+	if !s.Continues(flying) || s.Continues(landed) || s.Continues(other) {
+		t.Fatal("not the session's PR in flight alone continues")
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'land_continue'`).Scan(&n); err != nil || n != 0 {
+		t.Fatal("the old table stays", n, err)
+	}
+	s.Close()
+	s = landingStore(t, path)
+	if !s.Continues(flying) {
+		t.Fatal("a restart lost the continue")
+	}
+}
+
 // A request to continue kept from when Nelson approved them (AGT-83, ATC-267) is taken
-// as the session's choice as the store opens: pending or approved, the session continues;
-// refused, it doesn't; and none is followed, held on or told (ATC-295).
+// as the session's choice as the store opens: pending or approved, the session continues
+// on each PR it has in flight (SES-465); refused, it doesn't; and none is followed, held
+// on or told (ATC-295).
 func TestAContinueRequestKeptFromBeforeIsTheSessionsChoice(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	s := landingStore(t, path)
+	prs := map[string]records.Note{}
+	for i, session := range []string{"pending", "approved", "denied"} {
+		prs[session] = handedPR(t, s, session, i+1)
+	}
 	for i, c := range []struct {
 		session string
 		d       Decision
@@ -111,7 +155,7 @@ func TestAContinueRequestKeptFromBeforeIsTheSessionsChoice(t *testing.T) {
 	s.Close()
 	s = landingStore(t, path)
 	for session, want := range map[string]bool{"pending": true, "approved": true, "denied": false} {
-		if s.Continues(session) != want {
+		if s.Continues(prs[session]) != want {
 			t.Errorf("%s continues %v", session, !want)
 		}
 	}
@@ -238,18 +282,19 @@ func TestAPRClosedWithoutLandingStillWakes(t *testing.T) {
 	}
 }
 
-// A session that continues is woken once, when its PRs have all landed, with every release
-// record together; its window isn't alerted, its work package is left open, and the
-// continue ends with that wake.
+// A session that continues on PRs is woken once, when those have all landed, with their
+// release records together, not waiting on a PR it didn't name; its window isn't alerted,
+// their work package is left open, and the continue ends with that wake.
 func TestAContinuingSessionIsWokenOnceWithEveryReleaseRecord(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
 	s := landingStore(t, path)
-	chooseContinue(t, s, "one")
-	first, second := handedPR(t, s, "one", 1), handedPR(t, s, "one", 2)
+	first, second, unnamed := handedPR(t, s, "one", 1), handedPR(t, s, "one", 2), handedPR(t, s, "one", 4)
+	chooseContinue(t, s, "one", first)
+	chooseContinue(t, s, "one", second)
 	s.Close()
 	s = landingStore(t, path)
-	if !s.Continues("one") {
-		t.Fatal("a restart lost the continue")
+	if !s.Continues(first) || !s.Continues(second) || s.Continues(unnamed) {
+		t.Fatal("a restart lost the continues")
 	}
 
 	deliverPR(t, s, second, quietTicket)
@@ -274,17 +319,11 @@ func TestAContinuingSessionIsWokenOnceWithEveryReleaseRecord(t *testing.T) {
 	if !strings.Contains(posts[0], "| continues |") || !strings.Contains(posts[1], "| continues |") {
 		t.Fatalf("a record doesn't say the session continues: %q", tell.Text)
 	}
-	// Nelson sees both records, above the one for-claude line; the session alone reads
-	// that he has them, and what it does next (SES-465).
-	shown, claude, found := strings.Cut(tell.Text, records.ForClaude)
-	if !found || strings.Count(shown, "**Release complete**") != 2 || strings.Contains(claude, "**Release complete**") || !strings.HasSuffix(claude, "| next | "+LandedNext+" |") {
-		t.Fatalf("not both records above the session's rows, ending with what it does next: %q", tell.Text)
-	}
 	if told, err := s.Told(tell); !told || err != nil {
 		t.Fatal(told, err)
 	}
-	if s.Continues("one") {
-		t.Fatal("the continue outlived its wake")
+	if s.Continues(first) || s.Continues(second) {
+		t.Fatal("a continue outlived its wake")
 	}
 	if got := take(t, s, "one"); got != "" {
 		t.Fatalf("heard %q after the one wake", got)
@@ -295,27 +334,52 @@ func TestAContinuingSessionIsWokenOnceWithEveryReleaseRecord(t *testing.T) {
 		}
 	}
 
-	// Its next PR lands as any other: quietly, alerting its window.
+	// The PRs it didn't name land as any other: quietly, their work package closed, the
+	// window alerted at the last, however long after (SES-465).
 	third := handedPR(t, s, "one", 3)
-	deliverPR(t, s, third, quietTicket)
-	if got := take(t, s, "one"); got != "" {
-		t.Fatalf("woken with %q after the continue ended", got)
+	for _, n := range []records.Note{unnamed, third} {
+		deliverPR(t, s, n, quietTicket)
+		if got := take(t, s, "one"); got != "" {
+			t.Fatalf("woken with %q by a PR it didn't name", got)
+		}
 	}
 	if got := s.AlertFor(third); got != "one" {
 		t.Fatalf("alerted %q", got)
 	}
+	for _, r := range ticketRecords(t, s) {
+		if (r.Key == unnamed.Key() || r.Key == third.Key()) && !r.Close {
+			t.Fatalf("a PR it didn't name left its work package open: %+v", r)
+		}
+	}
 }
 
-// Choosing to continue after a PR landed doesn't bring that landing back.
-func TestContinuingLaterDoesntReplayALanding(t *testing.T) {
+// A PR that closes without landing is told as ever, and the continue on it ends there.
+func TestAContinueEndsWithItsPRClosingUnlanded(t *testing.T) {
 	s := landingStore(t, filepath.Join(t.TempDir(), "state.db"))
-	deliverPR(t, s, handedPR(t, s, "one", 1), quietTicket)
-	chooseContinue(t, s, "one")
-	if got := take(t, s, "one"); got != "" {
-		t.Fatalf("heard %q of a landing from before the continue", got)
+	n := handedPR(t, s, "one", 1)
+	chooseContinue(t, s, "one", n)
+	closed := n
+	closed.State, closed.Session, closed.Pane = "closed", "", ""
+	if _, err := s.Note(closed); err != nil {
+		t.Fatal(err)
 	}
-	deliverPR(t, s, handedPR(t, s, "one", 2), quietTicket)
-	if got := take(t, s, "one"); !strings.Contains(got, "v1.0.2") || strings.Contains(got, "v1.0.1") {
+	if got := take(t, s, "one"); !strings.Contains(got, "Closed without landing") {
 		t.Fatalf("heard %q", got)
+	}
+	if s.Continues(n) {
+		t.Fatal("the continue outlived its PR")
+	}
+}
+
+// A PR given to another session leaves its continue behind: that was the giver's choice.
+func TestAContinueEndsWhenItsPRIsGiven(t *testing.T) {
+	s := landingStore(t, filepath.Join(t.TempDir(), "state.db"))
+	n := handedPR(t, s, "one", 1)
+	chooseContinue(t, s, "one", n)
+	if err := s.Give(n, "one", "two"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Continues(n) {
+		t.Fatal("the continue went with the PR")
 	}
 }

@@ -4,11 +4,11 @@
 use super::land_test::{landing_store, take};
 use super::*;
 use crate::{
-    APPROVAL_APPROVED, APPROVAL_DENIED, Approval, CONTINUE_LINE, Decision, LANDED_KEY, LANDED_NEXT,
-    Server, TicketRecord,
+    APPROVAL_APPROVED, APPROVAL_DENIED, Approval, CONTINUE_LINE, Decision, LANDED_KEY, Server,
+    TicketRecord,
 };
 use std::sync::Arc;
-use strip_protocol::{APPROVAL_BREAK_GLASS, Delivery, FOR_CLAUDE, Target};
+use strip_protocol::{APPROVAL_BREAK_GLASS, ContinueRequest, Delivery, Target};
 
 const QUIET_TICKET: &str = "https://openproject.home.romaine.life/wp/AGT-83";
 
@@ -53,11 +53,11 @@ fn deliver_pr(s: &Store, n: &Note, ticket: &str) {
     assert!(s.deliver(&merged, done, "").unwrap(), "no news");
 }
 
-/// Has session choose to go on after its PRs land (ATC-295), which holds nothing beyond
+/// Has session choose to go on once n lands (ATC-295, SES-465), which holds nothing beyond
 /// what it waited on already and wakes nobody now.
-fn choose_continue(s: &Store, session: &str) {
+fn choose_continue(s: &Store, session: &str, n: &Note) {
     let before = s.waiting(session);
-    s.choose_continue(session).unwrap();
+    assert_eq!(s.choose_continue(session, n).unwrap(), CONTINUE_LINE);
     assert_eq!(
         s.waiting(session),
         before,
@@ -68,45 +68,120 @@ fn choose_continue(s: &Store, session: &str) {
         "",
         "choosing to continue woke the session"
     );
-    assert!(s.continues(session), "the session doesn't continue");
+    assert!(s.continues(n), "the PR doesn't continue");
 }
 
-/// A session chooses to continue with no one to approve it, and hears what it will get:
-/// said as it stands, with a PR in flight or none yet (ATC-295).
+/// A session chooses to continue with no one to approve it, naming a PR it handed over that
+/// is still in flight: never one it doesn't own, one strip-owner isn't landing, one that
+/// finished, or none (SES-465).
 #[test]
-fn continuing_says_what_the_session_will_hear() {
+fn a_continue_names_a_pr_the_session_has_in_flight() {
     let t = Temp::new();
     let s = Arc::new(landing_store(&t.join(&["state.db"])));
     let server = Server::new(s.clone());
-    let said = server
-        .dispatch("continue", br#"{"session":"one"}"#)
-        .unwrap();
-    let said: String = gojson::unmarshal(&said).unwrap();
-    assert_eq!(
-        said,
-        format!("This session has no PR in flight: {CONTINUE_LINE}")
-    );
-    handed_pr(&s, "two", 1);
-    assert_eq!(s.choose_continue("two").unwrap(), CONTINUE_LINE);
     assert!(
-        s.continues("one") && s.continues("two"),
-        "a session that chose to continue doesn't"
+        server
+            .dispatch("continue", br#"{"session":"one"}"#)
+            .is_err(),
+        "a continue naming no PR was taken"
     );
+    let (mine, theirs, landed) = (
+        handed_pr(&s, "one", 1),
+        handed_pr(&s, "two", 2),
+        handed_pr(&s, "one", 3),
+    );
+    deliver_pr(&s, &landed, QUIET_TICKET);
+    let unhanded = Note {
+        host: "h".into(),
+        repo: "o/r".into(),
+        number: 4,
+        ..Note::default()
+    };
+    for n in [&theirs, &landed, &unhanded] {
+        assert!(
+            s.choose_continue("one", n).is_err(),
+            "continued on {}",
+            n.key()
+        );
+        assert!(!s.continues(n), "{} continues", n.key());
+    }
+    let params = gojson::marshal(&ContinueRequest {
+        session: "one".into(),
+        note: mine.clone(),
+    })
+    .unwrap();
+    let said: String = gojson::unmarshal(&server.dispatch("continue", &params).unwrap()).unwrap();
+    assert_eq!(said, CONTINUE_LINE);
     assert!(
-        server.dispatch("continue", b"{}").is_err(),
+        s.continues(&mine) && !s.continues(&theirs),
+        "not the PR named alone continues"
+    );
+    let params = gojson::marshal(&ContinueRequest {
+        note: theirs.clone(),
+        ..ContinueRequest::default()
+    })
+    .unwrap();
+    assert!(
+        server.dispatch("continue", &params).is_err(),
         "a continue with no session was taken"
     );
     assert!(s.lock().approvals.is_empty(), "continuing filed a request");
 }
 
+/// A continue a session chose for all its PRs before they were named (ATC-295) is taken,
+/// as the store opens, as one on each PR it still has in flight; the table that kept it
+/// goes (SES-465).
+#[test]
+fn a_sessions_continue_kept_from_before_names_its_prs_in_flight() {
+    let t = Temp::new();
+    let path = t.join(&["state.db"]);
+    let s = landing_store(&path);
+    let (flying, landed, other) = (
+        handed_pr(&s, "one", 1),
+        handed_pr(&s, "one", 2),
+        handed_pr(&s, "two", 3),
+    );
+    deliver_pr(&s, &landed, QUIET_TICKET);
+    s.lock()
+        .db
+        .execute_batch(
+            "CREATE TABLE land_continue (session TEXT PRIMARY KEY); INSERT INTO land_continue (session) VALUES ('one')",
+        )
+        .unwrap();
+    s.close().unwrap();
+    let s = landing_store(&path);
+    assert!(
+        s.continues(&flying) && !s.continues(&landed) && !s.continues(&other),
+        "not the session's PR in flight alone continues"
+    );
+    let n: i64 = s
+        .lock()
+        .db
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name = 'land_continue'",
+            [],
+            |q| q.get(0),
+        )
+        .unwrap();
+    assert_eq!(n, 0, "the old table stays");
+    s.close().unwrap();
+    let s = landing_store(&path);
+    assert!(s.continues(&flying), "a restart lost the continue");
+}
+
 /// A request to continue kept from when Nelson approved them (AGT-83, ATC-267) is taken as
-/// the session's choice as the store opens: pending or approved, the session continues;
-/// refused, it doesn't; and none is followed, held on or told (ATC-295).
+/// the session's choice as the store opens: pending or approved, the session continues on
+/// each PR it has in flight (SES-465); refused, it doesn't; and none is followed, held on
+/// or told (ATC-295).
 #[test]
 fn a_continue_request_kept_from_before_is_the_sessions_choice() {
     let t = Temp::new();
     let path = t.join(&["state.db"]);
     let s = landing_store(&path);
+    let mut prs = std::collections::BTreeMap::new();
+    for (i, session) in ["pending", "approved", "denied"].into_iter().enumerate() {
+        prs.insert(session, handed_pr(&s, session, i as i64 + 1));
+    }
     for (i, (session, status)) in [
         ("pending", ""),
         ("approved", APPROVAL_APPROVED),
@@ -140,7 +215,7 @@ fn a_continue_request_kept_from_before_is_the_sessions_choice() {
     s.close().unwrap();
     let s = landing_store(&path);
     for (session, want) in [("pending", true), ("approved", true), ("denied", false)] {
-        assert_eq!(s.continues(session), want, "{session} continues");
+        assert_eq!(s.continues(&prs[session]), want, "{session} continues");
     }
     {
         let inner = s.lock();
@@ -269,19 +344,27 @@ fn a_pr_closed_without_landing_still_wakes() {
     );
 }
 
-/// A session that continues is woken once, when its PRs have all landed, with every release
-/// record together; its window isn't alerted, its work package is left open, and the
-/// continue ends with that wake.
+/// A session that continues on PRs is woken once, when those have all landed, with their
+/// release records together, not waiting on a PR it didn't name; its window isn't alerted,
+/// their work package is left open, and the continue ends with that wake.
 #[test]
 fn a_continuing_session_is_woken_once_with_every_release_record() {
     let t = Temp::new();
     let path = t.join(&["state.db"]);
     let s = landing_store(&path);
-    choose_continue(&s, "one");
-    let (first, second) = (handed_pr(&s, "one", 1), handed_pr(&s, "one", 2));
+    let (first, second, unnamed) = (
+        handed_pr(&s, "one", 1),
+        handed_pr(&s, "one", 2),
+        handed_pr(&s, "one", 4),
+    );
+    choose_continue(&s, "one", &first);
+    choose_continue(&s, "one", &second);
     s.close().unwrap();
     let s = landing_store(&path);
-    assert!(s.continues("one"), "a restart lost the continue");
+    assert!(
+        s.continues(&first) && s.continues(&second) && !s.continues(&unnamed),
+        "a restart lost the continues"
+    );
 
     deliver_pr(&s, &second, QUIET_TICKET);
     assert_eq!(take(&s, "one"), "", "woken while a PR is in flight");
@@ -312,21 +395,11 @@ fn a_continuing_session_is_woken_once_with_every_release_record() {
         "a record doesn't say the session continues: {:?}",
         tell.text
     );
-    // Nelson sees both records, above the one for-claude line; the session alone reads
-    // that he has them, and what it does next (SES-465).
-    let (shown, claude) = tell
-        .text
-        .split_once(FOR_CLAUDE)
-        .expect("no for-claude line");
-    assert!(
-        shown.matches("**Release complete**").count() == 2
-            && !claude.contains("**Release complete**")
-            && claude.ends_with(&format!("| next | {LANDED_NEXT} |")),
-        "not both records above the session's rows, ending with what it does next: {:?}",
-        tell.text
-    );
     assert!(s.told(&tell).unwrap());
-    assert!(!s.continues("one"), "the continue outlived its wake");
+    assert!(
+        !s.continues(&first) && !s.continues(&second),
+        "a continue outlived its wake"
+    );
     assert_eq!(take(&s, "one"), "", "heard after the one wake");
     for r in ticket_records(&s) {
         assert!(
@@ -335,29 +408,46 @@ fn a_continuing_session_is_woken_once_with_every_release_record() {
         );
     }
 
-    // Its next PR lands as any other: quietly, alerting its window.
+    // The PRs it didn't name land as any other: quietly, their work package closed, the
+    // window alerted at the last, however long after (SES-465).
     let third = handed_pr(&s, "one", 3);
-    deliver_pr(&s, &third, QUIET_TICKET);
-    assert_eq!(take(&s, "one"), "", "woken after the continue ended");
+    for n in [&unnamed, &third] {
+        deliver_pr(&s, n, QUIET_TICKET);
+        assert_eq!(take(&s, "one"), "", "woken by a PR it didn't name");
+    }
     assert_eq!(s.alert_for(&third), "one");
+    for r in ticket_records(&s) {
+        assert!(
+            !(r.key == unnamed.key() || r.key == third.key()) || r.close,
+            "a PR it didn't name left its work package open: {r:?}"
+        );
+    }
 }
 
-/// Choosing to continue after a PR landed doesn't bring that landing back.
+/// A PR that closes without landing is told as ever, and the continue on it ends there.
 #[test]
-fn continuing_later_doesnt_replay_a_landing() {
+fn a_continue_ends_with_its_pr_closing_unlanded() {
     let t = Temp::new();
     let s = landing_store(&t.join(&["state.db"]));
-    deliver_pr(&s, &handed_pr(&s, "one", 1), QUIET_TICKET);
-    choose_continue(&s, "one");
-    assert_eq!(
-        take(&s, "one"),
-        "",
-        "heard of a landing from before the continue"
-    );
-    deliver_pr(&s, &handed_pr(&s, "one", 2), QUIET_TICKET);
+    let n = handed_pr(&s, "one", 1);
+    choose_continue(&s, "one", &n);
+    let mut closed = n.clone();
+    closed.state = "closed".into();
+    closed.session = String::new();
+    closed.pane = String::new();
+    s.note(closed).unwrap();
     let got = take(&s, "one");
-    assert!(
-        got.contains("v1.0.2") && !got.contains("v1.0.1"),
-        "heard {got:?}"
-    );
+    assert!(got.contains("Closed without landing"), "heard {got:?}");
+    assert!(!s.continues(&n), "the continue outlived its PR");
+}
+
+/// A PR given to another session leaves its continue behind: that was the giver's choice.
+#[test]
+fn a_continue_ends_when_its_pr_is_given() {
+    let t = Temp::new();
+    let s = landing_store(&t.join(&["state.db"]));
+    let n = handed_pr(&s, "one", 1);
+    choose_continue(&s, "one", &n);
+    s.give(&n, "one", "two").unwrap();
+    assert!(!s.continues(&n), "the continue went with the PR");
 }

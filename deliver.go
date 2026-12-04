@@ -58,7 +58,8 @@ func (r *row) delivering() bool {
 // Deliver records how far a PR's delivery has come and what, if anything, its session
 // has to hear about it, and says whether either is news. Once delivered, its release
 // record is kept for its work package (TicketRecords), and its owner hears nothing of it
-// unless it continues (AGT-83): then it hears it with the rest once none is in flight.
+// unless it continues on the PR (AGT-83, SES-465): then it hears it with the rest it
+// named once none of them is in flight.
 func (s *Store) Deliver(n records.Note, d records.Delivery, problem string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -81,7 +82,7 @@ func (s *Store) Deliver(n records.Note, d records.Delivery, problem string) (boo
 	}
 	if landed {
 		r.told = nil
-		continues := r.owner != "" && s.continues[r.owner]
+		continues := r.owner != "" && s.continues[r.Key()]
 		// The release record says a session that chose to go on did (ATC-295).
 		d.Quiet, d.Continues = !continues, continues
 		if d.Quiet && r.owner != "" {

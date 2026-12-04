@@ -283,7 +283,7 @@ dependencies = [
 [[package]]
 name = "strip-protocol"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/romaine-life/strip-protocol?tag=v0.1.18#038ba7fbeae97e9b2ead5abf87e1b1852a19ac24"
+source = "git+https://forgejo.romaine.life/romaine-life/strip-protocol?tag=v0.1.21#e86533bd1253e06b4dad126eb6dcfd1780b29719"
 dependencies = [
  "gojson",
  "goos",

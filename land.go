@@ -3,6 +3,7 @@ package stripstore
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -17,15 +18,16 @@ import (
 // landing wakes nobody (AGT-83): strip-owner comments the release record on the work
 // package and closes it once none of its PRs is still in flight (ticketrecord.go), and the
 // session's window is alerted once its last PR in flight lands. A session with more to do
-// after landing chooses to continue (Continue, ATC-295): it is woken once its PRs have
-// all landed, with every release record together, and its work package is left open.
+// after a PR lands chooses to continue on it, naming it (Continue, ATC-295, SES-465): it is
+// woken once the PRs it named have all landed, with their release records together, and
+// their work package is left open.
 
 const landSchema = `
 CREATE TABLE IF NOT EXISTS landing (
 	key TEXT PRIMARY KEY, problem TEXT NOT NULL, delivery TEXT NOT NULL DEFAULT '',
 	problem_head TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS land_told (key TEXT NOT NULL, session TEXT NOT NULL, PRIMARY KEY (key, session));
-CREATE TABLE IF NOT EXISTS land_continue (session TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS land_continue_pr (key TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS land_order (key TEXT PRIMARY KEY, handed INTEGER NOT NULL);
 DROP TABLE IF EXISTS land_alerts;`
 
@@ -140,66 +142,123 @@ func (s *Store) loadLanding() error {
 	if err := order.Err(); err != nil {
 		return err
 	}
-	continuing, err := s.db.Query(`SELECT session FROM land_continue`)
+	continuing, err := s.db.Query(`SELECT key FROM land_continue_pr`)
 	if err != nil {
 		return err
 	}
 	defer continuing.Close()
 	for continuing.Next() {
-		var session string
-		if err := continuing.Scan(&session); err != nil {
+		var key string
+		if err := continuing.Scan(&key); err != nil {
 			return err
 		}
-		s.continues[session] = true
+		s.continues[key] = true
 	}
 	return continuing.Err()
 }
 
-// setContinue records whether session goes on after its PRs land: from its choosing to
-// continue until the wake that tells it they all landed. Callers hold mu.
-func (s *Store) setContinue(session string, on bool) error {
+// takeSessionContinues turns each continue kept from when a session chose it for all its
+// PRs (ATC-295) into one on each PR that session still has in flight (SES-465), and drops
+// the table that kept them. It runs once the PRs' owners are read.
+func (s *Store) takeSessionContinues() error {
+	var n int
+	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'land_continue'`).Scan(&n); err != nil || n == 0 {
+		return err
+	}
+	rows, err := s.db.Query(`SELECT session FROM land_continue`)
+	if err != nil {
+		return err
+	}
+	var sessions []string
+	for rows.Next() {
+		var session string
+		if err := rows.Scan(&session); err != nil {
+			rows.Close()
+			return err
+		}
+		sessions = append(sessions, session)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, session := range sessions {
+		if err := s.continueInFlight(session); err != nil {
+			return err
+		}
+	}
+	_, err = s.db.Exec(`DROP TABLE land_continue`)
+	return err
+}
+
+// continueInFlight has session continue on each PR it owns still in flight. Callers hold
+// mu, or are opening the store.
+func (s *Store) continueInFlight(session string) error {
+	for _, r := range s.prs {
+		if r.owner == session && r.inFlight() {
+			if err := s.setContinue(r.Key(), true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// setContinue records whether the session that owns the PR key names goes on once that PR
+// lands: from its choosing to continue on it until the wake that tells it the PR landed.
+// Callers hold mu.
+func (s *Store) setContinue(key string, on bool) error {
 	var err error
 	if on {
-		_, err = s.db.Exec(`INSERT OR IGNORE INTO land_continue (session) VALUES (?)`, session)
+		_, err = s.db.Exec(`INSERT OR IGNORE INTO land_continue_pr (key) VALUES (?)`, key)
 	} else {
-		_, err = s.db.Exec(`DELETE FROM land_continue WHERE session = ?`, session)
+		_, err = s.db.Exec(`DELETE FROM land_continue_pr WHERE key = ?`, key)
 	}
 	if err != nil {
 		return err
 	}
 	if on {
-		s.continues[session] = true
+		s.continues[key] = true
 	} else {
-		delete(s.continues, session)
+		delete(s.continues, key)
 	}
 	return nil
 }
 
-// Continue has session go on once its PRs land (ATC-295, Nelson: "i don't mind if they
-// feel like continuing, they can"): the session chooses it, so nothing is filed or
-// approved. It is woken once they all have, with every release record together, and their
-// work package is left open; that wake ends it. It says what the session will hear.
-func (s *Store) Continue(session string) (string, error) {
+// Continue has session go on once the PR n names lands (ATC-295, Nelson: "i don't mind if
+// they feel like continuing, they can"): the session chooses it, so nothing is filed or
+// approved. The PR must be one the session handed over and still in flight, so a continue
+// never outlives what it was for (SES-465, Nelson: "let's just make it so the pr has to be
+// named"). The session is woken once every PR it named has landed, with their release
+// records together, and their work package is left open; that wake ends it. It says what
+// the session will hear.
+func (s *Store) Continue(session string, n records.Note) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.setContinue(session, true); err != nil {
+	r := s.prs[n.Key()]
+	switch {
+	case r == nil || !r.land:
+		return "", errors.New("strip-owner isn't landing that PR: continue names a PR this session handed over, once it is open")
+	case r.owner != session:
+		return "", errors.New("that PR isn't this session's: continue names a PR this session handed over")
+	case !r.inFlight():
+		return "", errors.New("that PR has finished: its release record is on its work package")
+	}
+	if err := s.setContinue(r.Key(), true); err != nil {
 		return "", err
 	}
-	if s.ownsInFlight(session) {
-		return ContinueLine, nil
-	}
-	return "This session has no PR in flight: " + ContinueLine, nil
+	return ContinueLine, nil
 }
 
-// ContinueLine is what a session that chose to continue hears it will get.
-const ContinueLine = "strip-owner wakes this session once its PRs have all landed, with their release records together, and leaves their work package open."
+// ContinueLine is what a session that chose to continue on a PR hears it will get.
+const ContinueLine = "strip-owner wakes this session once the PRs it named have all landed, with their release records together, and leaves their work package open. A PR it didn't name lands as any other, waking nobody."
 
-// Continues says whether session goes on after its PRs land (it chose to continue): it
-// is woken once they all have, and its window isn't alerted.
-func (s *Store) Continues(session string) bool {
+// Continues says whether the PR n names has its session go on once it lands (the session
+// chose to continue on it): the session is woken, and its window isn't alerted.
+func (s *Store) Continues(n records.Note) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.continues[session]
+	return s.continues[n.Key()]
 }
 
 // inFlight says r is handed over and hasn't finished: not landed yet, or landed and still
@@ -458,36 +517,9 @@ func (t Tell) Key() string { return t.key }
 // all landed.
 const LandedKey = "landed"
 
-// LandedNext is what the wake that tells a continuing session its PRs landed says it does
-// next, in that wake's Claude rows. Nelson reads the release records in the window as the
-// wake comes, and a session told only the records wrote him its own message repeating
-// them, that the PR landed and it closed the work package; he wants that from his system
-// alone (SES-465).
-const LandedNext = "Nelson reads these release records in this window, so a message saying what landed, or that you closed the work package, only repeats them. " +
-	"Do what this session continued for, and write him only what the records don't say. " +
-	"If what is left is closing the work package, put this session's notes on it, close it, and end the turn with no message."
-
-// landedWake is the text of the wake that tells a continuing session its PRs have all
-// landed: every release record, then their Claude rows and LandedNext. at-claude draws
-// only what comes before a message's first for-claude line, so a record's Claude rows
-// left in place would hide every record after it from Nelson.
-func landedWake(posts []string) string {
-	shown := make([]string, 0, len(posts))
-	var claude []string
-	for _, p := range posts {
-		post, rest, _ := strings.Cut(p, records.ForClaude)
-		shown = append(shown, strings.TrimSpace(post))
-		if rest = strings.TrimSpace(rest); rest != "" {
-			claude = append(claude, rest)
-		}
-	}
-	claude = append(claude, "| | |\n|---|---|\n| next | "+LandedNext+" |")
-	return strings.Join(shown, "\n\n") + "\n\n" + records.ForClaude + "\n\n" + strings.Join(claude, "\n\n")
-}
-
 // Next is the first thing session hasn't heard: lines sent back from its card, else a PR
-// it owns that has a problem or closed without landing, else, for a session that
-// continues and has no PR left in flight, every PR it hasn't heard land, in one wake,
+// it owns that has a problem or closed without landing, else, once no PR it continues on
+// is in flight, every one of those it hasn't heard land, in one wake,
 // else a PR it waits on from outside that stalled or is over (wait.go), else a grant it
 // asked for that was decided (approval.go). A clean landing is never told on its own
 // (AGT-83). Nothing is marked heard until Told.
@@ -503,7 +535,8 @@ func (s *Store) Next(session string) (Tell, bool, error) {
 		if r.owner != session || !r.land {
 			continue
 		}
-		flying = flying || r.inFlight()
+		named := s.continues[r.Key()]
+		flying = flying || named && r.inFlight()
 		t := Tell{Session: session, key: r.Key(), problem: r.problem, done: r.Done()}
 		switch {
 		case r.problem != "" && !r.told[session]:
@@ -512,7 +545,7 @@ func (s *Store) Next(session string) (Tell, bool, error) {
 		case r.Done() && r.State != "merged" && !r.told[session]:
 			t.Text = s.finished(r)
 			return t, true, nil
-		case r.Done() && !r.delivering() && !r.told[session] && s.continues[session]:
+		case r.Done() && !r.delivering() && !r.told[session] && named:
 			landed = append(landed, r)
 		}
 	}
@@ -529,7 +562,7 @@ func (s *Store) Next(session string) (Tell, bool, error) {
 			posts = append(posts, s.finished(r))
 			t.landed = append(t.landed, r.Key())
 		}
-		t.Text = landedWake(posts)
+		t.Text = strings.Join(posts, "\n\n")
 		return t, true, nil
 	}
 	if t, ok := s.remoteNext(session); ok {
@@ -566,11 +599,17 @@ func (s *Store) Told(t Tell) (bool, error) {
 		r.problemHead = ""
 	}
 	r.hear(t.Session)
+	if t.done && r.State != "merged" && s.continues[r.Key()] {
+		// Closed without landing: a continue on it has nothing left to wait for.
+		if err := s.setContinue(r.Key(), false); err != nil {
+			return false, err
+		}
+	}
 	return true, s.writeLanding(r)
 }
 
-// landedTold marks each PR t told of heard, and ends the session's continue: it asked to
-// hear its PRs land once. Callers hold mu.
+// landedTold marks each PR t told of heard, and ends the continue on each: the session
+// asked to hear it land once. Callers hold mu.
 func (s *Store) landedTold(t Tell) (bool, error) {
 	marked := false
 	for _, key := range t.landed {
@@ -582,10 +621,10 @@ func (s *Store) landedTold(t Tell) (bool, error) {
 		if err := s.writeLanding(r); err != nil {
 			return marked, err
 		}
+		if err := s.setContinue(key, false); err != nil {
+			return marked, err
+		}
 		marked = true
 	}
-	if !marked {
-		return false, nil
-	}
-	return true, s.setContinue(t.Session, false)
+	return marked, nil
 }

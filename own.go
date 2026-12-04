@@ -185,5 +185,6 @@ func (s *Store) Give(n records.Note, from, to string) error {
 	if to != "" && !linked {
 		r.links[to] = ""
 	}
-	return nil
+	// A continue on it was the giver's choice, not the new owner's (SES-465).
+	return s.setContinue(r.Key(), false)
 }

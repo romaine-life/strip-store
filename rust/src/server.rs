@@ -261,7 +261,7 @@ impl Server {
                             .to_string(),
                     ));
                 }
-                js(&st.choose_continue(&r.session)?)
+                js(&st.choose_continue(&r.session, &r.note)?)
             }
             "approval" => {
                 let r: ApprovalRequest = decode(params)?;
