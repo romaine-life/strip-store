@@ -67,9 +67,9 @@ dependencies = [
 [[package]]
 name = "goos"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/romaine-life/goos?tag=v0.1.5#8d074c4630494815a1f9196d206260730c195bc2"
+source = "git+https://forgejo.romaine.life/romaine-life/goos?tag=v0.1.6#ccb9987ea4b6fbb188a41a04492de4c42bad959b"
 dependencies = [
- "gopath 0.1.0 (git+https://forgejo.romaine.life/romaine-life/gopath?tag=v0.1.0)",
+ "gopath",
  "libc",
  "windows-sys",
 ]
@@ -77,30 +77,16 @@ dependencies = [
 [[package]]
 name = "gopath"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/romaine-life/gopath?tag=v0.1.0#6db20a40edd72a476ed33911117ca7d35f82a356"
+source = "git+https://forgejo.romaine.life/romaine-life/gopath?tag=v0.1.3#cc0e0db3bcc6edc10327223f89a73145f9f88269"
 dependencies = [
- "gostrings 0.1.0 (git+https://forgejo.romaine.life/romaine-life/gostrings?tag=v0.1.0)",
- "windows-sys",
-]
-
-[[package]]
-name = "gopath"
-version = "0.1.0"
-source = "git+https://forgejo.romaine.life/romaine-life/gopath?tag=v0.1.1#762cae1d087b1cdc41b8edc06023f3989fd0fae1"
-dependencies = [
- "gostrings 0.1.0 (git+https://forgejo.romaine.life/romaine-life/gostrings?tag=v0.1.0)",
+ "gostrings",
  "windows-sys",
 ]
 
 [[package]]
 name = "gostrings"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/romaine-life/gostrings?tag=v0.1.0#7be406021a488db0c40a2eedde6be94d8fadd4ea"
-
-[[package]]
-name = "gostrings"
-version = "0.1.0"
-source = "git+https://forgejo.romaine.life/romaine-life/gostrings?tag=v0.1.3#6ca4803b7bf5dcefd962d125c04e743583835ff8"
+source = "git+https://forgejo.romaine.life/romaine-life/gostrings?tag=v0.1.4#0cfa9cbfa783b97826a1e70c20c684c9e9447a2b"
 
 [[package]]
 name = "gotime"
@@ -297,12 +283,12 @@ dependencies = [
 [[package]]
 name = "strip-protocol"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/romaine-life/strip-protocol?tag=v0.1.16#582d1c430e9b9c9a0cfcf0313222909bfff7e354"
+source = "git+https://forgejo.romaine.life/romaine-life/strip-protocol?tag=v0.1.17#9148b60f9be83792e0c840e60a84d26f8d0d9841"
 dependencies = [
  "gojson",
  "goos",
- "gopath 0.1.0 (git+https://forgejo.romaine.life/romaine-life/gopath?tag=v0.1.1)",
- "gostrings 0.1.0 (git+https://forgejo.romaine.life/romaine-life/gostrings?tag=v0.1.3)",
+ "gopath",
+ "gostrings",
  "gotime",
  "libc",
  "serde",
@@ -315,7 +301,7 @@ name = "strip-store"
 version = "0.1.0"
 dependencies = [
  "gojson",
- "gopath 0.1.0 (git+https://forgejo.romaine.life/romaine-life/gopath?tag=v0.1.1)",
+ "gopath",
  "gotime",
  "libc",
  "rusqlite",
