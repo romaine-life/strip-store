@@ -95,7 +95,7 @@ const APPROVAL_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS approvals (
 	kind TEXT NOT NULL, id TEXT NOT NULL, session TEXT NOT NULL, approve_url TEXT NOT NULL,
 	request_expires_at INTEGER NOT NULL, reason TEXT NOT NULL, minutes INTEGER NOT NULL,
 	filed INTEGER NOT NULL, outcome TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL DEFAULT '',
-	grant_expires_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, id));";
+	grant_expires_at INTEGER NOT NULL DEFAULT 0, scope TEXT NOT NULL DEFAULT '', PRIMARY KEY (kind, id));";
 
 const TICKET_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS ticket_records (
 	key TEXT PRIMARY KEY, ticket TEXT NOT NULL, text TEXT NOT NULL, close INTEGER NOT NULL,
@@ -342,6 +342,7 @@ impl Store {
         .concat();
         s.db.execute_batch(&all).map_err(sql)?;
         pr_columns(&s.db)?;
+        approval_columns(&s.db)?;
         s.load()?;
         s.load_timings()?;
         s.load_landing()?;
@@ -364,6 +365,26 @@ impl Store {
         let inner = self.inner.into_inner().unwrap_or_else(|e| e.into_inner());
         inner.db.close().map_err(|(_, e)| sql(e))
     }
+}
+
+/// Adds the scope an older database's approvals don't have (ATC-293): a request filed before
+/// it is a full break-glass, Azure access or continue, none of which has one.
+fn approval_columns(db: &Connection) -> Res<()> {
+    let have: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('approvals') WHERE name = 'scope'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(sql)?;
+    if have == 0 {
+        db.execute(
+            "ALTER TABLE approvals ADD COLUMN scope TEXT NOT NULL DEFAULT ''",
+            [],
+        )
+        .map_err(sql)?;
+    }
+    Ok(())
 }
 
 /// Adds what a database made before checks were kept doesn't have.
@@ -825,13 +846,14 @@ impl Inner {
     fn load_approvals(&mut self) -> Res<()> {
         let mut st = self
             .db
-            .prepare("SELECT kind, id, session, approve_url, request_expires_at, reason, minutes, filed, outcome, decided_by, grant_expires_at FROM approvals")
+            .prepare("SELECT kind, id, session, approve_url, request_expires_at, reason, minutes, filed, outcome, decided_by, grant_expires_at, scope FROM approvals")
             .map_err(sql)?;
         let recs: Vec<ApprovalRec> = st
             .query_map([], |q| {
                 Ok(ApprovalRec {
                     a: crate::Approval {
                         kind: q.get(0)?,
+                        scope: q.get(11)?,
                         id: q.get(1)?,
                         approve_url: q.get(3)?,
                         request_expires_at: q.get(4)?,

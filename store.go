@@ -80,6 +80,9 @@ func Open(path string) (*Store, error) {
 		err = prColumns(db)
 	}
 	if err == nil {
+		err = approvalColumns(db)
+	}
+	if err == nil {
 		err = s.load()
 	}
 	if err == nil {

@@ -135,6 +135,8 @@ gojson::go_struct! {
     /// A grant filed with auth.
     pub struct Approval as "stripstore.Approval" {
         pub kind: String = "kind" as "string",
+        #[serde(skip_serializing_if = "String::is_empty")]
+        pub scope: String = "scope" as "string",
         pub id: String = "id" as "string",
         pub approve_url: String = "approveUrl" as "string",
         pub request_expires_at: i64 = "requestExpiresAt" as "int64",
@@ -147,8 +149,11 @@ impl Approval {
     pub fn key(&self) -> String {
         format!("approval {} {}", self.kind, self.id)
     }
-    fn what(&self) -> &'static str {
+    /// The grant in words: a scoped grant's scope first and alone ("ssh upstairspc",
+    /// ATC-293), "Break-glass" for one with none, "Azure access" or "Continue after landing".
+    fn what(&self) -> &str {
         match self.kind.as_str() {
+            strip_protocol::APPROVAL_BREAK_GLASS if !self.scope.is_empty() => &self.scope,
             strip_protocol::APPROVAL_AZURE => "Azure access",
             strip_protocol::APPROVAL_CONTINUE => "Continue after landing",
             _ => "Break-glass",
@@ -1095,8 +1100,8 @@ impl Store {
             return Err(Error(format!("{} {} is recorded already", a.kind, a.id)));
         }
         sqlr(s.db.execute(
-            "INSERT INTO approvals (kind, id, session, approve_url, request_expires_at, reason, minutes, filed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            params![a.kind, a.id, session, a.approve_url, a.request_expires_at, a.reason, a.minutes, filed],
+            "INSERT INTO approvals (kind, id, session, approve_url, request_expires_at, reason, minutes, filed, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![a.kind, a.id, session, a.approve_url, a.request_expires_at, a.reason, a.minutes, filed, a.scope],
         ))?;
         s.approvals.insert(
             a.key(),
@@ -1584,6 +1589,10 @@ fn grant_outcome(a: &ApprovalRec, now: &gotime::Time) -> String {
             }
             if a.a.kind == strip_protocol::APPROVAL_AZURE {
                 return line + ": run `romaine-auth azure login` to sign the Azure CLI in.";
+            }
+            if !a.a.scope.is_empty() {
+                return line
+                    + ": owner-guard lets this session's calls within it past while it lasts.";
             }
             line + ": owner-guard lets this session past while it lasts."
         }

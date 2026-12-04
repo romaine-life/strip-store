@@ -119,7 +119,10 @@ func genOps(n int) []Op {
 			op.Op = "follow"
 		case k < 91:
 			op.Op, op.Session = "approval", pick(sessions...)
-			op.A = stripstore.Approval{Kind: pick(records.ApprovalKinds...), ID: fmt.Sprint(at), ApproveURL: "https://auth/a", RequestExpiresAt: at + 600, Reason: "why", Minutes: pick(0, 30)}
+			op.A = stripstore.Approval{Kind: pick(records.ApprovalBreakGlass, records.ApprovalAzure, records.ApprovalContinue), ID: fmt.Sprint(at), ApproveURL: "https://auth/a", RequestExpiresAt: at + 600, Reason: "why", Minutes: pick(0, 30)}
+			if op.A.Kind == records.ApprovalBreakGlass {
+				op.A.Scope = pick("", "ssh upstairspc", "gh romaine-life/*")
+			}
 			op.N = at
 		case k < 93:
 			op.Op, op.Dec = "decide", stripstore.Decision{Status: pick("approved", "denied", "expired", "gone", "revoked", "pending"), DecidedBy: pick("", "nelson"), GrantExpiresAt: pick[int64](0, at+900)}

@@ -2,6 +2,7 @@ package stripstore
 
 import (
 	"cmp"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -11,7 +12,8 @@ import (
 	"forgejo.romaine.life/romaine-life/strip-protocol"
 )
 
-// An approval is a grant a session asked Nelson for (AGT-74): break-glass past owner-guard,
+// An approval is a grant a session asked Nelson for (AGT-74): a scoped grant past owner-guard
+// (ATC-293: auth's break-glass request with a scope; a full break-glass is Nelson's to give),
 // Azure access, or to continue after its PRs land (AGT-83). The session runs `strip-owner approval`, and strip-owner files it with
 // romaine-auth, which prints the request and returns at once. strip-owner keeps it here,
 // holds the session on it while it is pending, hands the window the request so it can put
@@ -31,7 +33,18 @@ const approvalSchema = `CREATE TABLE IF NOT EXISTS approvals (
 	kind TEXT NOT NULL, id TEXT NOT NULL, session TEXT NOT NULL, approve_url TEXT NOT NULL,
 	request_expires_at INTEGER NOT NULL, reason TEXT NOT NULL, minutes INTEGER NOT NULL,
 	filed INTEGER NOT NULL, outcome TEXT NOT NULL DEFAULT '', decided_by TEXT NOT NULL DEFAULT '',
-	grant_expires_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (kind, id));`
+	grant_expires_at INTEGER NOT NULL DEFAULT 0, scope TEXT NOT NULL DEFAULT '', PRIMARY KEY (kind, id));`
+
+// approvalColumns adds the scope an older database's approvals don't have (ATC-293): a request
+// filed before it is a full break-glass, Azure access or continue, none of which has one.
+func approvalColumns(db *sql.DB) error {
+	var have int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('approvals') WHERE name = 'scope'`).Scan(&have); err != nil || have > 0 {
+		return err
+	}
+	_, err := db.Exec(`ALTER TABLE approvals ADD COLUMN scope TEXT NOT NULL DEFAULT ''`)
+	return err
+}
 
 // Outcomes a decided approval has, as romaine-auth reads them.
 const (
@@ -48,6 +61,7 @@ const (
 // `at-claude hold -approval-json` hands it to the window (AGT-74's contracts 1 and 4).
 type Approval struct {
 	Kind             string `json:"kind"`
+	Scope            string `json:"scope,omitempty"`
 	ID               string `json:"id"`
 	ApproveURL       string `json:"approveUrl"`
 	RequestExpiresAt int64  `json:"requestExpiresAt"`
@@ -58,9 +72,14 @@ type Approval struct {
 // Key names the approval among all of them.
 func (a Approval) Key() string { return "approval " + a.Kind + " " + a.ID }
 
-// what is the grant in words: "Break-glass", "Azure access" or "Continue after landing".
+// what is the grant in words: a scoped grant's scope first and alone ("ssh upstairspc",
+// ATC-293), "Break-glass" for one with none, "Azure access" or "Continue after landing".
 func (a Approval) what() string {
 	switch a.Kind {
+	case records.ApprovalBreakGlass:
+		if a.Scope != "" {
+			return a.Scope
+		}
 	case records.ApprovalAzure:
 		return "Azure access"
 	case records.ApprovalContinue:
@@ -99,7 +118,7 @@ func (a *approval) pending() bool { return !a.decision.Decided() }
 func (a *approval) holds() bool { return a.Kind != records.ApprovalContinue }
 
 func (s *Store) loadApprovals() error {
-	rows, err := s.db.Query(`SELECT kind, id, session, approve_url, request_expires_at, reason, minutes, filed, outcome, decided_by, grant_expires_at FROM approvals`)
+	rows, err := s.db.Query(`SELECT kind, id, session, approve_url, request_expires_at, reason, minutes, filed, outcome, decided_by, grant_expires_at, scope FROM approvals`)
 	if err != nil {
 		return err
 	}
@@ -107,7 +126,7 @@ func (s *Store) loadApprovals() error {
 	for rows.Next() {
 		a := &approval{}
 		if err := rows.Scan(&a.Kind, &a.ID, &a.session, &a.ApproveURL, &a.RequestExpiresAt, &a.Reason, &a.Minutes, &a.filed,
-			&a.decision.Status, &a.decision.DecidedBy, &a.decision.GrantExpiresAt); err != nil {
+			&a.decision.Status, &a.decision.DecidedBy, &a.decision.GrantExpiresAt, &a.Scope); err != nil {
 			return err
 		}
 		s.approvals[a.Key()] = a
@@ -123,8 +142,8 @@ func (s *Store) AddApproval(session string, a Approval, filed int64) error {
 	if _, ok := s.approvals[a.Key()]; ok {
 		return fmt.Errorf("%s %s is recorded already", a.Kind, a.ID)
 	}
-	if _, err := s.db.Exec(`INSERT INTO approvals (kind, id, session, approve_url, request_expires_at, reason, minutes, filed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.Kind, a.ID, session, a.ApproveURL, a.RequestExpiresAt, a.Reason, a.Minutes, filed); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO approvals (kind, id, session, approve_url, request_expires_at, reason, minutes, filed, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		a.Kind, a.ID, session, a.ApproveURL, a.RequestExpiresAt, a.Reason, a.Minutes, filed, a.Scope); err != nil {
 		return err
 	}
 	s.approvals[a.Key()] = &approval{Approval: a, session: session, filed: filed}
@@ -327,6 +346,9 @@ func grantOutcome(a *approval, now time.Time) string {
 		}
 		if a.Kind == records.ApprovalAzure {
 			return line + ": run `romaine-auth azure login` to sign the Azure CLI in."
+		}
+		if a.Scope != "" {
+			return line + ": owner-guard lets this session's calls within it past while it lasts."
 		}
 		return line + ": owner-guard lets this session past while it lasts."
 	case ApprovalDenied:

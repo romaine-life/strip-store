@@ -30,6 +30,7 @@ fn an_approval_holds_its_session_until_decided_and_is_heard_once() {
     let lapses = unix() + 30 * 60;
     let a = Approval {
         kind: APPROVAL_BREAK_GLASS.into(),
+        scope: String::new(),
         id: "bg1".into(),
         approve_url: "https://auth.romaine.life/break-glass/bg1".into(),
         request_expires_at: lapses,
@@ -197,5 +198,114 @@ fn an_approval_beside_a_pr_is_a_table_row() {
         got.starts_with("**Waiting on 2 things**")
             && got.contains("| [Azure access](https://a/az1) | waiting for Nelson's decision |"),
         "{got}"
+    );
+}
+
+/// ATC-293: a scoped grant is auth's break-glass request with a scope. It is kept through a
+/// restart, goes to the window with its scope, and is shown and heard by its scope first.
+#[test]
+fn a_scoped_grant_is_shown_by_its_scope() {
+    let t = Temp::new();
+    let path = t.join(&["state.db"]);
+    let s = landing_store(&path);
+    let a = Approval {
+        kind: APPROVAL_BREAK_GLASS.into(),
+        scope: "ssh upstairspc".into(),
+        id: "bg2".into(),
+        approve_url: "https://auth.romaine.life/break-glass/bg2".into(),
+        reason: "read its logs".into(),
+        minutes: 60,
+        ..Approval::default()
+    };
+    s.add_approval("one", a.clone(), 100).unwrap();
+    s.close().unwrap();
+    let s = Arc::new(landing_store(&path));
+    let post = Server::new(s.clone()).waiting_on("one", &now());
+    for want in [
+        "**ssh upstairspc requested**",
+        "| request | [ssh upstairspc for 60 minutes](https://auth.romaine.life/break-glass/bg2) |",
+    ] {
+        assert!(
+            post.contains(want),
+            "the held block lacks {want:?}:\n{post}"
+        );
+    }
+    let window = s.window_approval("one");
+    let sent: Approval = gojson::unmarshal(window.as_bytes()).unwrap();
+    assert!(
+        sent == a && window.contains(r#""kind":"break-glass","scope":"ssh upstairspc""#),
+        "the window gets {window}"
+    );
+    let until = unix() + 3600;
+    s.decide(
+        &a,
+        Decision {
+            status: APPROVAL_APPROVED.into(),
+            decided_by: "n".into(),
+            grant_expires_at: until,
+        },
+    )
+    .unwrap();
+    let want = format!(
+        "ssh upstairspc approved by n until {}: owner-guard lets this session's calls within it past while it lasts.",
+        clock_at(until, &now())
+    );
+    assert_eq!(take(&s, "one"), want);
+    let denied = ApprovalRec {
+        a,
+        session: String::new(),
+        filed: 0,
+        decision: Decision {
+            status: APPROVAL_DENIED.into(),
+            decided_by: "n".into(),
+            ..Decision::default()
+        },
+    };
+    assert_eq!(
+        approval_outcome(&denied, &now()),
+        "ssh upstairspc request denied by n."
+    );
+}
+
+/// A database from before scopes gains the column as it opens, its requests read with none.
+#[test]
+fn an_older_database_gains_the_scope() {
+    let t = Temp::new();
+    let path = t.join(&["state.db"]);
+    let s = landing_store(&path);
+    let old = Approval {
+        kind: APPROVAL_BREAK_GLASS.into(),
+        id: "old".into(),
+        approve_url: "https://a/old".into(),
+        reason: "r".into(),
+        ..Approval::default()
+    };
+    s.add_approval("one", old, 1).unwrap();
+    s.lock()
+        .db
+        .execute_batch("ALTER TABLE approvals DROP COLUMN scope")
+        .unwrap();
+    s.close().unwrap();
+    let s = landing_store(&path);
+    let p = s.pending_approvals();
+    assert!(
+        p.len() == 1 && p[0].approval.id == "old" && p[0].approval.scope.is_empty(),
+        "pending {p:?}"
+    );
+    let new = Approval {
+        kind: APPROVAL_BREAK_GLASS.into(),
+        scope: "cluster".into(),
+        id: "new".into(),
+        approve_url: "https://a/new".into(),
+        reason: "r".into(),
+        ..Approval::default()
+    };
+    s.add_approval("two", new, 2).unwrap();
+    s.close().unwrap();
+    let s = landing_store(&path);
+    let got = s.pending_kind("two", APPROVAL_BREAK_GLASS);
+    assert!(
+        got.as_ref().is_some_and(|a| a.scope == "cluster"),
+        "the scoped request reads {got:?}"
     );
 }

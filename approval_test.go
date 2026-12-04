@@ -122,3 +122,67 @@ func TestAnApprovalBesideAPRIsATableRow(t *testing.T) {
 		t.Fatalf("%s", got)
 	}
 }
+
+// ATC-293: a scoped grant is auth's break-glass request with a scope. It is kept through a
+// restart, goes to the window with its scope, and is shown and heard by its scope first.
+func TestAScopedGrantIsShownByItsScope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	s := landingStore(t, path)
+	a := Approval{Kind: records.ApprovalBreakGlass, Scope: "ssh upstairspc", ID: "bg2", ApproveURL: "https://auth.romaine.life/break-glass/bg2", Reason: "read its logs", Minutes: 60}
+	if err := s.AddApproval("one", a, 100); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = landingStore(t, path)
+	post := NewServer(s).WaitingOn("one", time.Now())
+	for _, want := range []string{
+		"**ssh upstairspc requested**",
+		"| request | [ssh upstairspc for 60 minutes](https://auth.romaine.life/break-glass/bg2) |",
+	} {
+		if !strings.Contains(post, want) {
+			t.Fatalf("the held block lacks %q:\n%s", want, post)
+		}
+	}
+	window := s.WindowApproval("one")
+	var sent Approval
+	if err := json.Unmarshal([]byte(window), &sent); err != nil || sent != a || !strings.Contains(window, `"kind":"break-glass","scope":"ssh upstairspc"`) {
+		t.Fatalf("the window gets %s", window)
+	}
+	until := time.Now().Add(time.Hour).Unix()
+	if _, err := s.Decide(a, Decision{Status: ApprovalApproved, DecidedBy: "n", GrantExpiresAt: until}); err != nil {
+		t.Fatal(err)
+	}
+	want := "ssh upstairspc approved by n until " + records.ClockAt(until, time.Now()) + ": owner-guard lets this session's calls within it past while it lasts."
+	if got := take(t, s, "one"); got != want {
+		t.Fatalf("heard %q, want %q", got, want)
+	}
+	denied := approvalOutcome(&approval{Approval: a, decision: Decision{Status: ApprovalDenied, DecidedBy: "n"}}, time.Now())
+	if denied != "ssh upstairspc request denied by n." {
+		t.Fatalf("denied: %q", denied)
+	}
+}
+
+// A database from before scopes gains the column as it opens, its requests read with none.
+func TestAnOlderDatabaseGainsTheScope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	s := landingStore(t, path)
+	if err := s.AddApproval("one", Approval{Kind: records.ApprovalBreakGlass, ID: "old", ApproveURL: "https://a/old", Reason: "r"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`ALTER TABLE approvals DROP COLUMN scope`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = landingStore(t, path)
+	if p := s.PendingApprovals(); len(p) != 1 || p[0].ID != "old" || p[0].Scope != "" {
+		t.Fatalf("pending %+v", p)
+	}
+	if err := s.AddApproval("two", Approval{Kind: records.ApprovalBreakGlass, Scope: "cluster", ID: "new", ApproveURL: "https://a/new", Reason: "r"}, 2); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s = landingStore(t, path)
+	if p, ok := s.PendingKind("two", records.ApprovalBreakGlass); !ok || p.Scope != "cluster" {
+		t.Fatalf("the scoped request reads %+v %v", p, ok)
+	}
+}
