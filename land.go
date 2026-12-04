@@ -458,6 +458,33 @@ func (t Tell) Key() string { return t.key }
 // all landed.
 const LandedKey = "landed"
 
+// LandedNext is what the wake that tells a continuing session its PRs landed says it does
+// next, in that wake's Claude rows. Nelson reads the release records in the window as the
+// wake comes, and a session told only the records wrote him its own message repeating
+// them, that the PR landed and it closed the work package; he wants that from his system
+// alone (SES-465).
+const LandedNext = "Nelson reads these release records in this window, so a message saying what landed, or that you closed the work package, only repeats them. " +
+	"Do what this session continued for, and write him only what the records don't say. " +
+	"If what is left is closing the work package, put this session's notes on it, close it, and end the turn with no message."
+
+// landedWake is the text of the wake that tells a continuing session its PRs have all
+// landed: every release record, then their Claude rows and LandedNext. at-claude draws
+// only what comes before a message's first for-claude line, so a record's Claude rows
+// left in place would hide every record after it from Nelson.
+func landedWake(posts []string) string {
+	shown := make([]string, 0, len(posts))
+	var claude []string
+	for _, p := range posts {
+		post, rest, _ := strings.Cut(p, records.ForClaude)
+		shown = append(shown, strings.TrimSpace(post))
+		if rest = strings.TrimSpace(rest); rest != "" {
+			claude = append(claude, rest)
+		}
+	}
+	claude = append(claude, "| | |\n|---|---|\n| next | "+LandedNext+" |")
+	return strings.Join(shown, "\n\n") + "\n\n" + records.ForClaude + "\n\n" + strings.Join(claude, "\n\n")
+}
+
 // Next is the first thing session hasn't heard: lines sent back from its card, else a PR
 // it owns that has a problem or closed without landing, else, for a session that
 // continues and has no PR left in flight, every PR it hasn't heard land, in one wake,
@@ -502,7 +529,7 @@ func (s *Store) Next(session string) (Tell, bool, error) {
 			posts = append(posts, s.finished(r))
 			t.landed = append(t.landed, r.Key())
 		}
-		t.Text = strings.Join(posts, "\n\n")
+		t.Text = landedWake(posts)
 		return t, true, nil
 	}
 	if t, ok := s.remoteNext(session); ok {

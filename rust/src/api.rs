@@ -6,8 +6,8 @@ use rusqlite::{OptionalExtension, params};
 use std::collections::{BTreeMap, BTreeSet};
 use strip_protocol::gostr::path_base;
 use strip_protocol::{
-    AccountReading, CILoad, Check, Conversation, Delivery, Note, Notice, RunEvent, Timing,
-    clock_at, code, head_title, link, new_notice,
+    AccountReading, CILoad, Check, Conversation, Delivery, FOR_CLAUDE, Note, Notice, RunEvent,
+    Timing, clock_at, code, head_title, link, new_notice,
 };
 
 /// One unfinished PR and the sessions holding it.
@@ -60,6 +60,37 @@ impl Tell {
 
 /// The key of the one wake that tells a session that continues its PRs have all landed.
 pub const LANDED_KEY: &str = "landed";
+
+/// What the wake that tells a continuing session its PRs landed says it does next, in that
+/// wake's Claude rows: Nelson reads the release records in the window, and a session told
+/// only the records wrote him its own message repeating them (SES-465).
+pub const LANDED_NEXT: &str = concat!(
+    "Nelson reads these release records in this window, so a message saying what landed, or that you closed the work package, only repeats them. ",
+    "Do what this session continued for, and write him only what the records don't say. ",
+    "If what is left is closing the work package, put this session's notes on it, close it, and end the turn with no message."
+);
+
+/// The text of the wake that tells a continuing session its PRs have all landed: every
+/// release record, then their Claude rows and LANDED_NEXT. at-claude draws only what comes
+/// before a message's first for-claude line, so a record's Claude rows left in place would
+/// hide every record after it from Nelson.
+pub(crate) fn landed_wake(posts: &[String]) -> String {
+    let mut shown: Vec<&str> = Vec::with_capacity(posts.len());
+    let mut claude: Vec<String> = Vec::new();
+    for p in posts {
+        let (post, rest) = p.split_once(FOR_CLAUDE).unwrap_or((p, ""));
+        shown.push(post.trim());
+        if !rest.trim().is_empty() {
+            claude.push(rest.trim().to_string());
+        }
+    }
+    claude.push(format!("| | |\n|---|---|\n| next | {LANDED_NEXT} |"));
+    format!(
+        "{}\n\n{FOR_CLAUDE}\n\n{}",
+        shown.join("\n\n"),
+        claude.join("\n\n")
+    )
+}
 
 gojson::go_struct! {
     /// A topic's last applied ntfy message.
@@ -837,7 +868,7 @@ impl Store {
             return Ok(Some(Tell {
                 session: session.to_string(),
                 key: LANDED_KEY.to_string(),
-                text: posts.join("\n\n"),
+                text: landed_wake(&posts),
                 landed: Some(landed.iter().map(|r| r.key()).collect()),
                 ..Tell::default()
             }));

@@ -4,11 +4,11 @@
 use super::land_test::{landing_store, take};
 use super::*;
 use crate::{
-    APPROVAL_APPROVED, APPROVAL_DENIED, Approval, CONTINUE_LINE, Decision, LANDED_KEY, Server,
-    TicketRecord,
+    APPROVAL_APPROVED, APPROVAL_DENIED, Approval, CONTINUE_LINE, Decision, LANDED_KEY, LANDED_NEXT,
+    Server, TicketRecord,
 };
 use std::sync::Arc;
-use strip_protocol::{APPROVAL_BREAK_GLASS, Delivery, Target};
+use strip_protocol::{APPROVAL_BREAK_GLASS, Delivery, FOR_CLAUDE, Target};
 
 const QUIET_TICKET: &str = "https://openproject.home.romaine.life/wp/AGT-83";
 
@@ -310,6 +310,19 @@ fn a_continuing_session_is_woken_once_with_every_release_record() {
     assert!(
         posts[0].contains("| continues |") && posts[1].contains("| continues |"),
         "a record doesn't say the session continues: {:?}",
+        tell.text
+    );
+    // Nelson sees both records, above the one for-claude line; the session alone reads
+    // that he has them, and what it does next (SES-465).
+    let (shown, claude) = tell
+        .text
+        .split_once(FOR_CLAUDE)
+        .expect("no for-claude line");
+    assert!(
+        shown.matches("**Release complete**").count() == 2
+            && !claude.contains("**Release complete**")
+            && claude.ends_with(&format!("| next | {LANDED_NEXT} |")),
+        "not both records above the session's rows, ending with what it does next: {:?}",
         tell.text
     );
     assert!(s.told(&tell).unwrap());

@@ -274,6 +274,12 @@ func TestAContinuingSessionIsWokenOnceWithEveryReleaseRecord(t *testing.T) {
 	if !strings.Contains(posts[0], "| continues |") || !strings.Contains(posts[1], "| continues |") {
 		t.Fatalf("a record doesn't say the session continues: %q", tell.Text)
 	}
+	// Nelson sees both records, above the one for-claude line; the session alone reads
+	// that he has them, and what it does next (SES-465).
+	shown, claude, found := strings.Cut(tell.Text, records.ForClaude)
+	if !found || strings.Count(shown, "**Release complete**") != 2 || strings.Contains(claude, "**Release complete**") || !strings.HasSuffix(claude, "| next | "+LandedNext+" |") {
+		t.Fatalf("not both records above the session's rows, ending with what it does next: %q", tell.Text)
+	}
 	if told, err := s.Told(tell); !told || err != nil {
 		t.Fatal(told, err)
 	}
