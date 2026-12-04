@@ -162,7 +162,7 @@ func TestAContinueRequestKeptFromBeforeIsTheSessionsChoice(t *testing.T) {
 	if len(s.approvals) != 1 || s.approvals[bg.Key()] == nil {
 		t.Fatalf("kept %+v", s.approvals)
 	}
-	if got := s.Waiting("pending"); got != "break-glass approval" {
+	if got := s.Waiting("pending"); got != "Break-glass approval" {
 		t.Fatalf("held on %q", got)
 	}
 	if got := take(t, s, "denied"); got != "" {
@@ -381,5 +381,17 @@ func TestAContinueEndsWhenItsPRIsGiven(t *testing.T) {
 	}
 	if s.Continues(n) {
 		t.Fatal("the continue went with the PR")
+	}
+}
+
+// A work package's comment is the post Nelson reads, without at-claude's marks or what
+// follows the for-claude line: how each step works and what another program said are the
+// session's (SO-12).
+func TestTheWorkPackageGetsThePostAlone(t *testing.T) {
+	post := "**Release complete**\n\n| | |\n|---|---|\n| upstairspc | tool: failed |\n\n<!-- side-by-side -->\n\n| step | at |\n|---|---|\n| merged | 4:46 PM |\n\n" +
+		records.ForClaude + "\n\n| | |\n|---|---|\n| upstairspc failed | download: HTTP 502 |"
+	want := "**Release complete**\n\n| | |\n|---|---|\n| upstairspc | tool: failed |\n\n\n| step | at |\n|---|---|\n| merged | 4:46 PM |"
+	if got := ticketText(post); got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }

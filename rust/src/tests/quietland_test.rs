@@ -224,7 +224,7 @@ fn a_continue_request_kept_from_before_is_the_sessions_choice() {
             "kept the wrong requests"
         );
     }
-    assert_eq!(s.waiting("pending"), "break-glass approval");
+    assert_eq!(s.waiting("pending"), "Break-glass approval");
     assert_eq!(take(&s, "denied"), "", "a refused request was told");
 }
 
@@ -450,4 +450,18 @@ fn a_continue_ends_when_its_pr_is_given() {
     choose_continue(&s, "one", &n);
     s.give(&n, "one", "two").unwrap();
     assert!(!s.continues(&n), "the continue went with the PR");
+}
+
+/// A work package's comment is the post Nelson reads, without at-claude's marks or what
+/// follows the for-claude line: how each step works and what another program said are the
+/// session's (SO-12).
+#[test]
+fn the_work_package_gets_the_post_alone() {
+    let post = "**Release complete**\n\n| | |\n|---|---|\n| upstairspc | tool: failed |\n\n<!-- side-by-side -->\n\n| step | at |\n|---|---|\n| merged | 4:46 PM |\n\n".to_string()
+        + strip_protocol::FOR_CLAUDE
+        + "\n\n| | |\n|---|---|\n| upstairspc failed | download: HTTP 502 |";
+    assert_eq!(
+        crate::store::ticket_text(&post),
+        "**Release complete**\n\n| | |\n|---|---|\n| upstairspc | tool: failed |\n\n\n| step | at |\n|---|---|\n| merged | 4:46 PM |"
+    );
 }

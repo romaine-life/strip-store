@@ -42,7 +42,7 @@ fn an_approval_holds_its_session_until_decided_and_is_heard_once() {
     let s = Arc::new(landing_store(&path));
     let server = Server::new(s.clone());
 
-    assert_eq!(s.waiting("one"), "break-glass approval");
+    assert_eq!(s.waiting("one"), "Break-glass approval");
     assert_eq!(s.waiting("two"), "", "another session is held");
     let post = server.waiting_on("one", &now());
     for want in [
@@ -104,17 +104,23 @@ fn an_approval_holds_its_session_until_decided_and_is_heard_once() {
     s.close().unwrap();
     let s = landing_store(&path);
     let want = format!(
-        "Break-glass approved by nelson@romaine.life until {}: owner-guard lets this session past while it lasts.",
+        "**Break-glass approved**\n\n| | |\n|---|---|\n| until | {} |\n| reason | restart \\*argo\\* |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| grant | owner-guard lets this session past while it lasts |",
         clock_at(until, &now())
     );
-    assert_eq!(take(&s, "one"), want);
+    let got = take(&s, "one");
+    assert_eq!(got, want);
+    assert!(
+        !got.contains("bg1") && !got.contains("nelson"),
+        "the request id or who decided: {got:?}"
+    );
     assert_eq!(take(&s, "one"), "", "heard again");
     assert!(s.lock().approvals.is_empty(), "a heard request was kept");
 }
 
-/// What a session hears of each outcome, in one line, with nothing filed again.
+/// What a session hears of each outcome: the grant and its decision as a notice Nelson reads,
+/// with no request id and not who decided (SO-12), and nothing filed again.
 #[test]
-fn each_outcome_is_one_line() {
+fn each_outcome_is_a_notice_in_its_own_words() {
     let now = now();
     let lapsed = now.unix_secs() - 60;
     let dec = |status: &str, by: &str| Decision {
@@ -125,32 +131,38 @@ fn each_outcome_is_one_line() {
     for (kind, d, want) in [
         (
             APPROVAL_AZURE,
-            dec(APPROVAL_APPROVED, "n"),
-            "Azure access approved by n: run `romaine-auth azure login` to sign the Azure CLI in."
+            dec(APPROVAL_APPROVED, "nelson@romaine.life"),
+            "**Azure access approved**\n\n| | |\n|---|---|\n| reason | restart argo |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| next | `romaine-auth azure login` signs the Azure CLI in |"
                 .to_string(),
         ),
         (
             APPROVAL_BREAK_GLASS,
-            dec(APPROVAL_DENIED, "n"),
-            "Break-glass request denied by n.".to_string(),
+            dec(APPROVAL_DENIED, "nelson@romaine.life"),
+            "**Break-glass denied**\n\n| | |\n|---|---|\n| reason | restart argo |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| again | strip-owner doesn't file it again |".to_string(),
         ),
         (
             APPROVAL_AZURE,
             dec(APPROVAL_EXPIRED, ""),
             format!(
-                "Azure access request lapsed undecided at {}; strip-owner doesn't file it again.",
+                "**Azure access request lapsed**\n\n| | |\n|---|---|\n| lapsed at | {} |\n| reason | restart argo |\n| decision | none, it lapsed undecided |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| again | strip-owner doesn't file it again |",
                 clock_at(lapsed, &now)
             ),
         ),
         (
             APPROVAL_BREAK_GLASS,
-            dec(APPROVAL_REVOKED, "n"),
-            "Break-glass request revoked by n.".to_string(),
+            dec(APPROVAL_REVOKED, "nelson@romaine.life"),
+            "**Break-glass revoked**\n\n| | |\n|---|---|\n| reason | restart argo |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| again | strip-owner doesn't file it again |".to_string(),
         ),
         (
             APPROVAL_BREAK_GLASS,
             dec(APPROVAL_GONE, ""),
-            "Break-glass request bg7 ended: auth no longer has it, and strip-owner doesn't file it again."
+            "**Break-glass request gone**\n\n| | |\n|---|---|\n| reason | restart argo |\n| decision | none, auth no longer has the request |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| again | strip-owner doesn't file it again |"
+                .to_string(),
+        ),
+        (
+            APPROVAL_BREAK_GLASS,
+            dec("withdrawn", ""),
+            "**Break-glass request ended**\n\n| | |\n|---|---|\n| reason | restart argo |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| auth said | withdrawn |\n| again | strip-owner doesn't file it again |"
                 .to_string(),
         ),
     ] {
@@ -158,7 +170,8 @@ fn each_outcome_is_one_line() {
         let rec = ApprovalRec {
             a: Approval {
                 kind: kind.into(),
-                id: "bg7".into(),
+                id: "bg_oUSwlTHg_8xnEpqE".into(),
+                reason: "restart argo".into(),
                 request_expires_at: lapsed,
                 ..Approval::default()
             },
@@ -167,11 +180,22 @@ fn each_outcome_is_one_line() {
             decision: d,
         };
         let got = grant_outcome(&rec, &now);
-        assert!(
-            got == want && !got.contains('\n'),
-            "{kind} {status}: {got:?}, want {want:?}"
-        );
+        assert!(got == want, "{kind} {status}: {got:?}, want {want:?}");
     }
+    // With no reason kept, a denial is its heading alone.
+    let bare = ApprovalRec {
+        a: Approval {
+            kind: APPROVAL_AZURE.into(),
+            ..Approval::default()
+        },
+        session: String::new(),
+        filed: 0,
+        decision: dec(APPROVAL_DENIED, ""),
+    };
+    assert_eq!(
+        grant_outcome(&bare, &now),
+        "**Azure access denied**\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| again | strip-owner doesn't file it again |"
+    );
 }
 
 /// A request beside a PR is one row of the held block's table, linked.
@@ -247,7 +271,7 @@ fn a_scoped_grant_is_shown_by_its_scope() {
     )
     .unwrap();
     let want = format!(
-        "ssh upstairspc approved by n until {}: owner-guard lets this session's calls within it past while it lasts.",
+        "**ssh upstairspc approved**\n\n| | |\n|---|---|\n| until | {} |\n| reason | read its logs |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| grant | owner-guard lets this session's calls within it past while it lasts |",
         clock_at(until, &now())
     );
     assert_eq!(take(&s, "one"), want);
@@ -263,7 +287,7 @@ fn a_scoped_grant_is_shown_by_its_scope() {
     };
     assert_eq!(
         grant_outcome(&denied, &now()),
-        "ssh upstairspc request denied by n."
+        "**ssh upstairspc denied**\n\n| | |\n|---|---|\n| reason | read its logs |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| again | strip-owner doesn't file it again |"
     );
 }
 

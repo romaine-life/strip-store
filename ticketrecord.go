@@ -36,9 +36,12 @@ func (t TicketRecord) ID() string { return path.Base(t.Ticket) }
 // mark (`<!-- side-by-side -->`, `<!-- for-claude -->`) and OpenProject has no use for.
 var htmlComment = regexp.MustCompile(`(?m)^<!--.*-->\n?`)
 
-// ticketText is a release record as it goes on a work package: the post a session hears,
-// without at-claude's layout marks.
+// ticketText is a release record as it goes on a work package: the post Nelson reads,
+// without at-claude's layout marks. What follows its for-claude line is the session's
+// (how each step works, what another program said), so it stays off the work package,
+// where Nelson reads it with no click to keep it behind (SO-12).
 func ticketText(post string) string {
+	post, _, _ = strings.Cut(post, records.ForClaude)
 	return strings.TrimSpace(htmlComment.ReplaceAllString(post, ""))
 }
 

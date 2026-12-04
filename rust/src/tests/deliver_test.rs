@@ -401,7 +401,7 @@ fn post_names_the_commit_the_nas_applied() {
     let got = d.post(&n, &usual, &at(day + 800));
     for want in [
         format!(
-            "| homesvc/nas | nas-backup applied [0123456](https://forgejo.romaine.life/o/nas-backup/commit/{commit}) |"
+            "| homesvc/nas | nas-backup [applied](https://forgejo.romaine.life/o/nas-backup/commit/{commit}) |"
         ),
         "| homesvc/nas nas-backup | 10:12 AM | 2m | 2m |".to_string(),
         "| complete | 10:12 AM | 2m |  |".to_string(),

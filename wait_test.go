@@ -54,6 +54,10 @@ func TestARemoteWaitHearsItsOwnNoticeAndTheOwnerHearsItsOwn(t *testing.T) {
 			t.Fatalf("the stall %q lacks %q", stalled, want)
 		}
 	}
+	// The owner's session id is the waiting session's to read, not Nelson's (SO-12).
+	if post, _, _ := strings.Cut(stalled, records.ForClaude); strings.Contains(post, "one") {
+		t.Fatalf("the owner's id in the post: %q", stalled)
+	}
 	if got := take(t, s, "two"); got != "" {
 		t.Fatalf("the stall was told twice: %q", got)
 	}

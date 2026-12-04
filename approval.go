@@ -257,11 +257,12 @@ func (s *Store) WindowApproval(session string) string {
 	return string(b)
 }
 
-// approvalHold is what @claude-hold says of session's first pending request, "" for
-// none. Callers hold mu.
+// approvalHold is what @claude-hold says of session's first pending request, the grant in
+// words ("ssh upstairspc approval", "Azure access approval"), never its kind's slug (SO-12);
+// "" for none. Callers hold mu.
 func (s *Store) approvalHold(session string) string {
 	if pending := s.pendingFor(session); len(pending) > 0 {
-		return pending[0].Kind + " approval"
+		return pending[0].what() + " approval"
 	}
 	return ""
 }
@@ -326,37 +327,47 @@ func (s *Store) approvalTold(t Tell) (bool, error) {
 	return true, nil
 }
 
-// grantOutcome is the one line a session hears of its request's decision: the decision in
-// words, with what an approved grant lets the session do.
+// grantOutcome is what a session hears of its request's decision, which Nelson reads in the
+// window as a notice (SO-12): the grant and its decision as the heading, then when it ends
+// or lapsed and why it was asked; what the session does with it, and that a request isn't
+// filed again, are the Claude rows. It names no request id, which means nothing to Nelson,
+// and not who decided, since Nelson decides every request: "Approved break-glass
+// bg_oUSwlTHg_8xnEpqE as nelson@romaine.life" was the text he called non-human.
 func grantOutcome(a *approval, now time.Time) string {
 	what, d := a.what(), a.decision
-	by := ""
-	if d.DecidedBy != "" {
-		by = " by " + d.DecidedBy
-	}
+	var x *records.Notice
 	switch d.Status {
 	case ApprovalApproved:
-		line := what + " approved" + by
+		x = records.NoticeHeaded(what + " approved")
 		if d.GrantExpiresAt > 0 {
-			line += " until " + records.ClockAt(d.GrantExpiresAt, now)
+			x.Row("until", records.ClockAt(d.GrantExpiresAt, now))
 		}
-		if a.Kind == records.ApprovalAzure {
-			return line + ": run `romaine-auth azure login` to sign the Azure CLI in."
+		x.Text("reason", a.Reason)
+		switch {
+		case a.Kind == records.ApprovalAzure:
+			x.Claude("next", records.Code("romaine-auth azure login")+" signs the Azure CLI in")
+		case a.Scope != "":
+			x.Claude("grant", "owner-guard lets this session's calls within it past while it lasts")
+		default:
+			x.Claude("grant", "owner-guard lets this session past while it lasts")
 		}
-		if a.Scope != "" {
-			return line + ": owner-guard lets this session's calls within it past while it lasts."
-		}
-		return line + ": owner-guard lets this session past while it lasts."
+		return x.String()
 	case ApprovalDenied:
-		return what + " request denied" + by + "."
-	case ApprovalGone:
-		return what + " request " + a.ID + " ended: auth no longer has it, and strip-owner doesn't file it again."
+		x = records.NoticeHeaded(what+" denied").Text("reason", a.Reason)
+	case ApprovalRevoked:
+		x = records.NoticeHeaded(what+" revoked").Text("reason", a.Reason)
 	case ApprovalExpired:
-		line := what + " request lapsed undecided"
+		x = records.NoticeHeaded(what + " request lapsed")
 		if a.RequestExpiresAt > 0 {
-			line += " at " + records.ClockAt(a.RequestExpiresAt, now)
+			x.Row("lapsed at", records.ClockAt(a.RequestExpiresAt, now))
 		}
-		return line + "; strip-owner doesn't file it again."
+		x.Text("reason", a.Reason).Row("decision", "none, it lapsed undecided")
+	case ApprovalGone:
+		x = records.NoticeHeaded(what+" request gone").
+			Text("reason", a.Reason).
+			Row("decision", "none, auth no longer has the request")
+	default:
+		x = records.NoticeHeaded(what+" request ended").Text("reason", a.Reason).Said("auth", d.Status)
 	}
-	return what + " request " + d.Status + by + "."
+	return x.Claude("again", "strip-owner doesn't file it again").String()
 }

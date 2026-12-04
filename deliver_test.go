@@ -174,7 +174,7 @@ func TestPostNamesTheCommitTheNASApplied(t *testing.T) {
 	usual := func(repo, stage string) int64 { return map[string]int64{records.StageApply: 90}[stage] }
 	got := d.Post(n, usual, time.Unix(day+800, 0).In(zone))
 	for _, want := range []string{
-		"| homesvc/nas | nas-backup applied [0123456](https://forgejo.romaine.life/o/nas-backup/commit/" + commit + ") |",
+		"| homesvc/nas | nas-backup [applied](https://forgejo.romaine.life/o/nas-backup/commit/" + commit + ") |",
 		"| homesvc/nas nas-backup | 10:12 AM | 2m | 2m |",
 		"| complete | 10:12 AM | 2m |  |",
 	} {

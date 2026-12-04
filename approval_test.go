@@ -25,7 +25,7 @@ func TestAnApprovalHoldsItsSessionUntilDecidedAndIsHeardOnce(t *testing.T) {
 	s = landingStore(t, path)
 	server := NewServer(s)
 
-	if got := s.Waiting("one"); got != "break-glass approval" {
+	if got := s.Waiting("one"); got != "Break-glass approval" {
 		t.Fatalf("held on %q", got)
 	}
 	if got := s.Waiting("two"); got != "" {
@@ -75,9 +75,13 @@ func TestAnApprovalHoldsItsSessionUntilDecidedAndIsHeardOnce(t *testing.T) {
 	}
 	s.Close()
 	s = landingStore(t, path)
-	want := "Break-glass approved by nelson@romaine.life until " + records.ClockAt(until, time.Now()) + ": owner-guard lets this session past while it lasts."
-	if got := take(t, s, "one"); got != want {
+	want := "**Break-glass approved**\n\n| | |\n|---|---|\n| until | " + records.ClockAt(until, time.Now()) + " |\n| reason | restart \\*argo\\* |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| grant | owner-guard lets this session past while it lasts |"
+	got := take(t, s, "one")
+	if got != want {
 		t.Fatalf("heard %q, want %q", got, want)
+	}
+	if leaks := records.Leaks(got); leaks != nil || strings.Contains(got, "bg1") || strings.Contains(got, "nelson") {
+		t.Fatalf("the outcome holds %q, the request id or who decided: %q", leaks, got)
 	}
 	if got := take(t, s, "one"); got != "" {
 		t.Fatalf("heard again: %q", got)
@@ -87,8 +91,9 @@ func TestAnApprovalHoldsItsSessionUntilDecidedAndIsHeardOnce(t *testing.T) {
 	}
 }
 
-// What a session hears of each outcome, in one line, with nothing filed again.
-func TestEachOutcomeIsOneLine(t *testing.T) {
+// What a session hears of each outcome: the grant and its decision as a notice Nelson
+// reads, with no request id and not who decided (SO-12), and nothing filed again.
+func TestEachOutcomeIsANoticeInItsOwnWords(t *testing.T) {
 	now := time.Now()
 	lapsed := now.Add(-time.Minute).Unix()
 	for _, c := range []struct {
@@ -96,16 +101,30 @@ func TestEachOutcomeIsOneLine(t *testing.T) {
 		d    Decision
 		want string
 	}{
-		{records.ApprovalAzure, Decision{Status: ApprovalApproved, DecidedBy: "n"}, "Azure access approved by n: run `romaine-auth azure login` to sign the Azure CLI in."},
-		{records.ApprovalBreakGlass, Decision{Status: ApprovalDenied, DecidedBy: "n"}, "Break-glass request denied by n."},
-		{records.ApprovalAzure, Decision{Status: ApprovalExpired}, "Azure access request lapsed undecided at " + records.ClockAt(lapsed, now) + "; strip-owner doesn't file it again."},
-		{records.ApprovalBreakGlass, Decision{Status: ApprovalRevoked, DecidedBy: "n"}, "Break-glass request revoked by n."},
-		{records.ApprovalBreakGlass, Decision{Status: ApprovalGone}, "Break-glass request bg7 ended: auth no longer has it, and strip-owner doesn't file it again."},
+		{records.ApprovalAzure, Decision{Status: ApprovalApproved, DecidedBy: "nelson@romaine.life"},
+			"**Azure access approved**\n\n| | |\n|---|---|\n| reason | restart argo |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| next | `romaine-auth azure login` signs the Azure CLI in |"},
+		{records.ApprovalBreakGlass, Decision{Status: ApprovalDenied, DecidedBy: "nelson@romaine.life"},
+			"**Break-glass denied**\n\n| | |\n|---|---|\n| reason | restart argo |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| again | strip-owner doesn't file it again |"},
+		{records.ApprovalAzure, Decision{Status: ApprovalExpired},
+			"**Azure access request lapsed**\n\n| | |\n|---|---|\n| lapsed at | " + records.ClockAt(lapsed, now) + " |\n| reason | restart argo |\n| decision | none, it lapsed undecided |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| again | strip-owner doesn't file it again |"},
+		{records.ApprovalBreakGlass, Decision{Status: ApprovalRevoked, DecidedBy: "nelson@romaine.life"},
+			"**Break-glass revoked**\n\n| | |\n|---|---|\n| reason | restart argo |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| again | strip-owner doesn't file it again |"},
+		{records.ApprovalBreakGlass, Decision{Status: ApprovalGone},
+			"**Break-glass request gone**\n\n| | |\n|---|---|\n| reason | restart argo |\n| decision | none, auth no longer has the request |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| again | strip-owner doesn't file it again |"},
+		{records.ApprovalBreakGlass, Decision{Status: "withdrawn"},
+			"**Break-glass request ended**\n\n| | |\n|---|---|\n| reason | restart argo |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| auth said | withdrawn |\n| again | strip-owner doesn't file it again |"},
 	} {
-		got := grantOutcome(&approval{Approval: Approval{Kind: c.kind, ID: "bg7", RequestExpiresAt: lapsed}, decision: c.d}, now)
-		if got != c.want || strings.Contains(got, "\n") {
+		got := grantOutcome(&approval{Approval: Approval{Kind: c.kind, ID: "bg_oUSwlTHg_8xnEpqE", Reason: "restart argo", RequestExpiresAt: lapsed}, decision: c.d}, now)
+		if got != c.want {
 			t.Errorf("%s %s: %q, want %q", c.kind, c.d.Status, got, c.want)
 		}
+		if leaks := records.Leaks(got); leaks != nil {
+			t.Errorf("%s %s holds %q: %q", c.kind, c.d.Status, leaks, got)
+		}
+	}
+	// With no reason kept, a denial is its heading alone.
+	if got := grantOutcome(&approval{Approval: Approval{Kind: records.ApprovalAzure}, decision: Decision{Status: ApprovalDenied}}, now); got != "**Azure access denied**\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| again | strip-owner doesn't file it again |" {
+		t.Errorf("no reason: %q", got)
 	}
 }
 
@@ -152,12 +171,12 @@ func TestAScopedGrantIsShownByItsScope(t *testing.T) {
 	if _, err := s.Decide(a, Decision{Status: ApprovalApproved, DecidedBy: "n", GrantExpiresAt: until}); err != nil {
 		t.Fatal(err)
 	}
-	want := "ssh upstairspc approved by n until " + records.ClockAt(until, time.Now()) + ": owner-guard lets this session's calls within it past while it lasts."
+	want := "**ssh upstairspc approved**\n\n| | |\n|---|---|\n| until | " + records.ClockAt(until, time.Now()) + " |\n| reason | read its logs |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| grant | owner-guard lets this session's calls within it past while it lasts |"
 	if got := take(t, s, "one"); got != want {
 		t.Fatalf("heard %q, want %q", got, want)
 	}
 	denied := grantOutcome(&approval{Approval: a, decision: Decision{Status: ApprovalDenied, DecidedBy: "n"}}, time.Now())
-	if denied != "ssh upstairspc request denied by n." {
+	if denied != "**ssh upstairspc denied**\n\n| | |\n|---|---|\n| reason | read its logs |\n\n<!-- for-claude -->\n\n| | |\n|---|---|\n| again | strip-owner doesn't file it again |" {
 		t.Fatalf("denied: %q", denied)
 	}
 }

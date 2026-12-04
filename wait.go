@@ -211,11 +211,12 @@ func (s *Store) remoteStalled(r *row) string {
 		String()
 }
 
-// remoteNotice starts a waiter's notice: the PR and the session that owns it.
+// remoteNotice starts a waiter's notice: the PR, and for the session, the one that owns
+// it, whose id means nothing to Nelson (SO-12).
 func (s *Store) remoteNotice(r *row, head string) *records.Notice {
 	x := records.NewNotice(head, r.Title, r.URL)
 	if r.owner != "" {
-		x.Row("owner", "session "+records.Code(r.owner))
+		x.Claude("owner", "session "+records.Code(r.owner))
 	}
 	return x
 }

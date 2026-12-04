@@ -1451,7 +1451,8 @@ fn remote_told(s: &mut Inner, t: &Tell) -> Result<bool, Error> {
 fn remote_notice(r: &Row, head: &str) -> Notice {
     let mut x = new_notice(head, &r.note.title, &r.note.url);
     if !r.owner.is_empty() {
-        x = x.row("owner", &format!("session {}", code(&r.owner)));
+        // The owner's session id is the waiting session's, not Nelson's (SO-12).
+        x = x.claude("owner", &format!("session {}", code(&r.owner)));
     }
     x
 }
@@ -1527,7 +1528,8 @@ fn approval_hold(s: &Inner, session: &str) -> String {
     pending_for(s, session)
         .into_iter()
         .next()
-        .map(|a| format!("{} approval", a.a.kind))
+        // The grant in words, never its kind's slug (SO-12).
+        .map(|a| format!("{} approval", a.a.what()))
         .unwrap_or_default()
 }
 
@@ -1586,42 +1588,53 @@ fn approval_told(s: &mut Inner, t: &Tell) -> Result<bool, Error> {
 pub const CONTINUE_LINE: &str = "strip-owner wakes this session once the PRs it named have all landed, with their release records together, and leaves their work package open. A PR it didn't name lands as any other, waking nobody.";
 
 /// The one line a session hears of its request's decision.
+/// What a session hears of its request's decision, which Nelson reads in the window as a
+/// notice (SO-12): the grant and its decision as the heading, when it ends or lapsed and why
+/// it was asked; what the session does with it, and that a request isn't filed again, are
+/// the Claude rows. No request id, and not who decided: Nelson decides every request.
 pub(crate) fn grant_outcome(a: &ApprovalRec, now: &gotime::Time) -> String {
     let (what, d) = (a.a.what(), &a.decision);
-    let by = if d.decided_by.is_empty() {
-        String::new()
-    } else {
-        format!(" by {}", d.decided_by)
-    };
-    match d.status.as_str() {
+    let x = match d.status.as_str() {
         APPROVAL_APPROVED => {
-            let mut line = format!("{what} approved{by}");
+            let mut x = Notice::headed(&format!("{what} approved"));
             if d.grant_expires_at > 0 {
-                line += &format!(" until {}", clock_at(d.grant_expires_at, now));
+                x = x.row("until", &clock_at(d.grant_expires_at, now));
             }
-            if a.a.kind == strip_protocol::APPROVAL_AZURE {
-                return line + ": run `romaine-auth azure login` to sign the Azure CLI in.";
-            }
-            if !a.a.scope.is_empty() {
-                return line
-                    + ": owner-guard lets this session's calls within it past while it lasts.";
-            }
-            line + ": owner-guard lets this session past while it lasts."
+            x = x.text("reason", &a.a.reason);
+            let x = if a.a.kind == strip_protocol::APPROVAL_AZURE {
+                x.claude(
+                    "next",
+                    &(code("romaine-auth azure login") + " signs the Azure CLI in"),
+                )
+            } else if !a.a.scope.is_empty() {
+                x.claude(
+                    "grant",
+                    "owner-guard lets this session's calls within it past while it lasts",
+                )
+            } else {
+                x.claude("grant", "owner-guard lets this session past while it lasts")
+            };
+            return x.to_string();
         }
-        APPROVAL_DENIED => format!("{what} request denied{by}."),
-        APPROVAL_GONE => format!(
-            "{what} request {} ended: auth no longer has it, and strip-owner doesn't file it again.",
-            a.a.id
-        ),
+        APPROVAL_DENIED => Notice::headed(&format!("{what} denied")).text("reason", &a.a.reason),
+        APPROVAL_REVOKED => Notice::headed(&format!("{what} revoked")).text("reason", &a.a.reason),
         APPROVAL_EXPIRED => {
-            let mut line = format!("{what} request lapsed undecided");
+            let mut x = Notice::headed(&format!("{what} request lapsed"));
             if a.a.request_expires_at > 0 {
-                line += &format!(" at {}", clock_at(a.a.request_expires_at, now));
+                x = x.row("lapsed at", &clock_at(a.a.request_expires_at, now));
             }
-            line + "; strip-owner doesn't file it again."
+            x.text("reason", &a.a.reason)
+                .row("decision", "none, it lapsed undecided")
         }
-        _ => format!("{what} request {}{by}.", d.status),
-    }
+        APPROVAL_GONE => Notice::headed(&format!("{what} request gone"))
+            .text("reason", &a.a.reason)
+            .row("decision", "none, auth no longer has the request"),
+        _ => Notice::headed(&format!("{what} request ended"))
+            .text("reason", &a.a.reason)
+            .said("auth", &d.status),
+    };
+    x.claude("again", "strip-owner doesn't file it again")
+        .to_string()
 }
 
 fn run(s: &Inner, repo: &str, number: i64) -> Result<(Run, bool), Error> {

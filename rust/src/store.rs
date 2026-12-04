@@ -1224,9 +1224,13 @@ pub(crate) fn now_nanos() -> i64 {
     gotime::Time::now().unix_nanos()
 }
 
-/// A release record as it goes on a work package: the post without at-claude's layout
-/// marks, a line holding only an HTML comment (Go's `(?m)^<!--.*-->\n?`).
+/// A release record as it goes on a work package: the post Nelson reads, without at-claude's
+/// layout marks, a line holding only an HTML comment (Go's `(?m)^<!--.*-->\n?`). What follows
+/// its for-claude line is the session's, so it stays off the work package (SO-12).
 pub fn ticket_text(post: &str) -> String {
+    let post = post
+        .split_once(strip_protocol::FOR_CLAUDE)
+        .map_or(post, |(before, _)| before);
     let mut out = String::with_capacity(post.len());
     let mut rest = post;
     loop {
