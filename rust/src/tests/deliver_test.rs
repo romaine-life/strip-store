@@ -399,10 +399,11 @@ fn post_names_the_commit_the_nas_applied() {
     };
     let usual = |_: &str, stage: &str| -> i64 { if stage == STAGE_APPLY { 90 } else { 0 } };
     let got = d.post(&n, &usual, &at(day + 800));
+    // The applier's row links the commit it applied; how it words it is strip-protocol's,
+    // pinned there (SO-12).
     for want in [
-        format!(
-            "| homesvc/nas | nas-backup applied [0123456](https://forgejo.romaine.life/o/nas-backup/commit/{commit}) |"
-        ),
+        "| homesvc/nas | nas-backup ".to_string(),
+        format!("](https://forgejo.romaine.life/o/nas-backup/commit/{commit}) |"),
         "| homesvc/nas nas-backup | 10:12 AM | 2m | 2m |".to_string(),
         "| complete | 10:12 AM | 2m |  |".to_string(),
     ] {
