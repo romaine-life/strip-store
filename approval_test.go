@@ -43,6 +43,10 @@ func TestAnApprovalHoldsItsSessionUntilDecidedAndIsHeardOnce(t *testing.T) {
 			t.Fatalf("the held block lacks %q:\n%s", want, post)
 		}
 	}
+	// The request's id is only in its link's target, never its words (SO-12).
+	if leaks := records.Leaks(post); leaks != nil {
+		t.Fatalf("the held block holds %q:\n%s", leaks, post)
+	}
 	var sent Approval
 	if err := json.Unmarshal([]byte(s.WindowApproval("one")), &sent); err != nil || sent != a {
 		t.Fatalf("the window gets %+v %v", sent, err)
