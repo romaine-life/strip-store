@@ -1165,18 +1165,6 @@ impl Store {
         ))?;
         let r = s.approvals.get_mut(&key).unwrap();
         r.decision = d;
-        if r.a.kind == crate::store::APPROVAL_CONTINUE && r.decision.status == APPROVAL_APPROVED {
-            // A continue request approved goes on as the session's choice, untold, as one
-            // kept from before does. Only strip-owner's tests from before ATC-295 still
-            // file one; this goes once they don't.
-            let session = r.session.clone();
-            s.set_continue(&session, true)?;
-            sqlr(s.db.execute(
-                "DELETE FROM approvals WHERE kind = ? AND id = ?",
-                params![a.kind, a.id],
-            ))?;
-            s.approvals.remove(&key);
-        }
         Ok(true)
     }
 

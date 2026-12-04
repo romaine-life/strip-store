@@ -256,7 +256,7 @@ impl ApprovalRec {
 
 /// The kind a request to go on after landing had before a session chose it itself
 /// (ATC-295).
-pub(crate) const APPROVAL_CONTINUE: &str = "continue";
+const APPROVAL_CONTINUE: &str = "continue";
 
 /// The state in memory and the database, under the store's lock.
 pub(crate) struct Inner {

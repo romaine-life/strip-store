@@ -209,15 +209,6 @@ func (s *Store) Decide(a Approval, d Decision) (bool, error) {
 		return false, err
 	}
 	r.decision = d
-	if r.Kind == approvalContinue && d.Status == ApprovalApproved {
-		// A continue request approved goes on as the session's choice, untold, as one
-		// kept from before does (takeContinueRequests). Only strip-owner's tests from
-		// before ATC-295 still file one; this goes once they don't.
-		if err := s.setContinue(r.session, true); err != nil {
-			return true, err
-		}
-		return true, s.dropApproval(r)
-	}
 	return true, nil
 }
 
