@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	records "forgejo.romaine.life/romaine-life/strip-protocol"
-	stripstore "forgejo.romaine.life/romaine-life/strip-store"
+	records "forgejo.romaine.life/ordos/strip-protocol"
+	stripstore "forgejo.romaine.life/ordos/strip-store"
 )
 
 // Op is one operation on the store.

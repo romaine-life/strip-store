@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 func TestAJobKeepsWhenItWasFirstSeenWaiting(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // A Claude with no at-claude window around it (a plain `claude` in a tmux pane, as on a

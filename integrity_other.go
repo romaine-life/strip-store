@@ -6,7 +6,7 @@ import (
 	"net"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 func peerLevel(net.Conn, time.Time) records.Level { return records.LevelMedium }

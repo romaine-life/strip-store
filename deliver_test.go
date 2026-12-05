@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // The post for a finished release (ATC-155) is data under "Release complete": a table, its header empty (ATC-159), of

@@ -4,7 +4,7 @@ import (
 	"net"
 	"os"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // listen takes the socket; a crashed owner leaves its file behind. Only the holder of

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // The CI load is how much of Forgejo's CI is running and waiting, and which PRs wait in

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // Server answers Call. Changed runs after anything the strip shows changed, or when a

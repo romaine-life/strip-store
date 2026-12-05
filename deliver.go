@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"path"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 func (s *Store) writeDelivery(r *row) error {

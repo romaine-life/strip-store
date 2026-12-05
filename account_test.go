@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // The newest reading of the account's limits is kept, an older one arriving late is not,

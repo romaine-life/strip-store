@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // An approval is a grant a session asked Nelson for (AGT-74): a scoped grant past owner-guard

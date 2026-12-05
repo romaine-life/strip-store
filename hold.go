@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 type liveHold struct {

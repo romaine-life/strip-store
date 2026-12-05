@@ -9,7 +9,7 @@ import (
 	"time"
 	"unsafe"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 	"golang.org/x/sys/windows"
 )
 

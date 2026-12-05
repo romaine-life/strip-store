@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // ATC-223: a PR's steps to come are the ones the last PR delivered on its repo went

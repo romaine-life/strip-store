@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 func landingStore(t *testing.T, path string) *Store {

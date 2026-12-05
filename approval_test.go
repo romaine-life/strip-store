@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // AGT-74: a grant a session asked for holds it while pending, through a restart, shows in

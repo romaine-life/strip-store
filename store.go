@@ -9,7 +9,7 @@ import (
 	"slices"
 	"sync"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 	_ "modernc.org/sqlite"
 )
 

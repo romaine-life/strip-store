@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // A Low peer may make the requests a session's tools make, with Notes whose repo, host
@@ -13,7 +13,7 @@ import (
 // account's limits, or make a request no session tool makes.
 func TestLowRequests(t *testing.T) {
 	good := records.Note{Host: "forgejo.romaine.life", Repo: "romaine-life/agent-tools", Number: 7, Head: "0123456789abcdef0123456789abcdef01234567"}
-	commit := records.Note{Host: "forgejo.romaine.life", Repo: "romaine-life/fzt-frontend", Merge: "abcdef0"}
+	commit := records.Note{Host: "forgejo.romaine.life", Repo: "ordos/fzt-frontend", Merge: "abcdef0"}
 	with := func(n records.Note, change func(*records.Note)) records.Note { change(&n); return n }
 	params := func(v any) json.RawMessage {
 		b, err := json.Marshal(v)

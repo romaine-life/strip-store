@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // Import takes in the folders this store replaces, then removes them. Links, history

@@ -1,7 +1,7 @@
 package stripstore
 
 import (
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // An account reading is what Claude says of the subscription's usage limits, its

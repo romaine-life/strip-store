@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // AGT-83: a clean landing wakes nobody. These are a session's PRs, each linking the same

@@ -3,7 +3,7 @@ package stripstore
 import (
 	"testing"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // A PR closed without landing is told as a notice, with no instruction (AGT-31).

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // Runs are the workflow runs pr-events has told of (AGT-44): each run event carries its

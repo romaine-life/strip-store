@@ -2,7 +2,7 @@
 
 strip-owner's side of the strip's data: the SQLite store of which conversation holds which
 pull request and how each lands and is delivered, its work packages, approvals, runs and
-timings, and the server that answers [strip-protocol](https://forgejo.romaine.life/romaine-life/strip-protocol)'s
+timings, and the server that answers [strip-protocol](https://forgejo.romaine.life/ordos/strip-protocol)'s
 `Call` over strip-owner's socket.
 
 - `Open` and `Store`: the records on disk (strip-owner keeps them in `state.db` in the strip's state folder).
@@ -20,13 +20,13 @@ package until the split ([AGT-85](https://openproject.home.romaine.life/wp/AGT-8
 ## Using it
 
 ```text
-require forgejo.romaine.life/romaine-life/strip-store v0.1.0
+require forgejo.romaine.life/ordos/strip-store v0.1.0
 ```
 
 ```go
 import (
-    "forgejo.romaine.life/romaine-life/strip-protocol"
-    "forgejo.romaine.life/romaine-life/strip-store"
+    "forgejo.romaine.life/ordos/strip-protocol"
+    "forgejo.romaine.life/ordos/strip-store"
 )
 
 store, err := stripstore.Open(filepath.Join(records.Dir(), "state.db"))
@@ -52,12 +52,12 @@ The same package as a Rust crate, in `rust/` beside the Go
 ([ATT-102](https://openproject.home.romaine.life/wp/ATT-102)): the same tables, columns and
 JSON in them, so a Go and a Rust strip-owner open each other's `state.db`; the server answers
 over the same socket with the same Low-integrity rules. It takes
-[strip-protocol](https://forgejo.romaine.life/romaine-life/strip-protocol)'s crate and
-[gojson](https://forgejo.romaine.life/romaine-life/gojson). The Go stays until strip-owner and
+[strip-protocol](https://forgejo.romaine.life/ordos/strip-protocol)'s crate and
+[gojson](https://forgejo.romaine.life/ordos/gojson). The Go stays until strip-owner and
 claude-pane have converted.
 
 ```toml
-strip-store = { git = "https://forgejo.romaine.life/romaine-life/strip-store", tag = "v0.1.11" }
+strip-store = { git = "https://forgejo.romaine.life/ordos/strip-store", tag = "v0.1.11" }
 ```
 
 The comparison runs a sequence of operations on a Go and a Rust store and compares every

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // A PR handed over for landing is followed by strip-owner to delivered (deliver.go):

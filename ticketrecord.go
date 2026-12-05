@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // A PR delivered cleanly wakes nobody (AGT-83): its session handed it off with its notes

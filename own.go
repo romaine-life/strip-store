@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // A PR's landing has one owner at a time (AGT-37): the session that opened it, or, for one

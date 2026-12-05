@@ -1,7 +1,7 @@
 package stripstore
 
 import (
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // stageTimes is what a PR's stages column holds.

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // AGT-48: a PR handed over is waited on by where it stands: its CI, merge-queue's merge,

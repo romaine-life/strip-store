@@ -1,7 +1,7 @@
 package stripstore
 
 import (
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // toCome is the steps the PR in r, viewed as n, has still to go through (ATC-223): the

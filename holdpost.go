@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // HoldPost is the post at-claude's held block shows for the PR under key, "" for none;

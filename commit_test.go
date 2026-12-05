@@ -3,7 +3,7 @@ package stripstore
 import (
 	"testing"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // A commit handed over is followed by its key across a restart, as a PR is.

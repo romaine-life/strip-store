@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 const (

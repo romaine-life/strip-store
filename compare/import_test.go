@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	records "forgejo.romaine.life/romaine-life/strip-protocol"
-	stripstore "forgejo.romaine.life/romaine-life/strip-store"
+	records "forgejo.romaine.life/ordos/strip-protocol"
+	stripstore "forgejo.romaine.life/ordos/strip-store"
 )
 
 // ImportCase is one case: the operations run on the store before the import.

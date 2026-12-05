@@ -6,7 +6,7 @@ import (
 	"path"
 	"strings"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // A remote wait is a session waiting on a PR another session owns (AGT-59): one handed

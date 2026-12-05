@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // serveWakes serves a store's server on a socket of its own, as strip-owner does.

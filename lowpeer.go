@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // lowMethods are the requests a peer below Medium may make: those the tools a session

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"forgejo.romaine.life/romaine-life/strip-protocol"
+	"forgejo.romaine.life/ordos/strip-protocol"
 )
 
 // AGT-59: a session waiting on another session's PR is held while it lands and is
