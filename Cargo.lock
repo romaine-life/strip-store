@@ -86,9 +86,10 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "gojson"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/ordos/gojson?tag=v0.1.0#def8d9d9c4c131876fff612f879ad99a5e05a18e"
+source = "git+https://forgejo.romaine.life/ordos/gojson?tag=v0.1.3#e438fe05d94c3f91463af18eb44126acbb3d1676"
 dependencies = [
  "base64",
+ "gostrings",
  "serde",
  "serde_json",
 ]
@@ -96,7 +97,7 @@ dependencies = [
 [[package]]
 name = "goos"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/ordos/goos?tag=v0.1.8#4ae26578fbf157609209c452b15fd9f12f890dfa"
+source = "git+https://forgejo.romaine.life/ordos/goos?tag=v0.1.10#bafe0fe14460459f18aa6a5d547cef179f55e1ef"
 dependencies = [
  "gopath",
  "libc",
@@ -106,7 +107,7 @@ dependencies = [
 [[package]]
 name = "gopath"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/ordos/gopath?tag=v0.1.4#9b85cb307481a43fcb0d4b0823b0a67f7a3a4b08"
+source = "git+https://forgejo.romaine.life/ordos/gopath?tag=v0.1.5#58eb0bca0d71bde1a58644e16933d9c1f0e8867f"
 dependencies = [
  "gostrings",
  "windows-sys 0.61.2",
@@ -115,12 +116,12 @@ dependencies = [
 [[package]]
 name = "gostrings"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/ordos/gostrings?tag=v0.1.4#0cfa9cbfa783b97826a1e70c20c684c9e9447a2b"
+source = "git+https://forgejo.romaine.life/ordos/gostrings?tag=v0.1.7#324b93a86544bc82c9b32c5fd41f71042534157a"
 
 [[package]]
 name = "gotime"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/ordos/gotime?tag=v0.1.5#3a370f54bb0d888311bc33254c73b3c3d6940047"
+source = "git+https://forgejo.romaine.life/ordos/gotime?tag=v0.1.7#9108ae20c81fba17e415eb1d65f55583df76f666"
 dependencies = [
  "gojson",
  "serde",
@@ -344,7 +345,7 @@ dependencies = [
 [[package]]
 name = "strip-protocol"
 version = "0.1.0"
-source = "git+https://forgejo.romaine.life/ordos/strip-protocol?tag=v0.1.23#cb2d77327f6d209a0ea7d82da33669c835d721b2"
+source = "git+https://forgejo.romaine.life/ordos/strip-protocol?tag=v0.1.24#192781b55389f5ccb658b36668a565cb6876d5c0"
 dependencies = [
  "at-language",
  "gojson",

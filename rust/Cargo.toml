@@ -12,15 +12,15 @@ name = "strip_store"
 
 [dependencies]
 # The strip's records and client (ATT-100).
-strip-protocol = { git = "https://forgejo.romaine.life/ordos/strip-protocol", tag = "v0.1.23" }
+strip-protocol = { git = "https://forgejo.romaine.life/ordos/strip-protocol", tag = "v0.1.24" }
 # Go's path/filepath (ATT-114).
-gopath = { git = "https://forgejo.romaine.life/ordos/gopath", tag = "v0.1.4" }
+gopath = { git = "https://forgejo.romaine.life/ordos/gopath", tag = "v0.1.5" }
 # Go's encoding/json, byte for byte (ATT-99).
-gojson = { git = "https://forgejo.romaine.life/ordos/gojson", tag = "v0.1.0" }
+gojson = { git = "https://forgejo.romaine.life/ordos/gojson", tag = "v0.1.3" }
 serde = { version = "1.0.229", features = ["derive"] }
 # Go's time package: now in Go's Local, the times strip-protocol's posts are given, and a
 # peer's start against its connection's.
-gotime = { git = "https://forgejo.romaine.life/ordos/gotime", tag = "v0.1.5" }
+gotime = { git = "https://forgejo.romaine.life/ordos/gotime", tag = "v0.1.7" }
 # SQLite built in, the same file format and locking the Go's modernc.org/sqlite uses, so a
 # Go and a Rust program share the database.
 rusqlite = { version = "0.43", features = ["bundled"] }
