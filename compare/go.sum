@@ -2,6 +2,8 @@ forgejo.romaine.life/ordos/language v0.1.0 h1:fFXqlKLLb9NT1eWfaQKIiQBVPTs39I6Gbs
 forgejo.romaine.life/ordos/language v0.1.0/go.mod h1:9k6p42+WPe/xdSBzArEc+uhVml0P0+5qF6Iv3gtglFE=
 forgejo.romaine.life/ordos/strip-protocol v0.1.23 h1:C8yKVmp47xOPgEeNOI/N1VUMQP13k/DWCs9GqjLOERk=
 forgejo.romaine.life/ordos/strip-protocol v0.1.23/go.mod h1:Hiza4o3DgETX1ZxHXGlQsg5v/RH5eCW86/VB5NW6Nzc=
+forgejo.romaine.life/ordos/strip-store v0.1.30 h1:XpQVxYsA65a+RWL/W00LWV8JWQx3ysFuRSgGvjcRZdM=
+forgejo.romaine.life/ordos/strip-store v0.1.30/go.mod h1:MqLG3mvNA2JZ/3e34GIxylpnEY5iGQfHrv/xRzD/T/k=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
 github.com/google/go-cmp v0.5.5 h1:Khx7svrCpmxxtHBq5j2mp/xVjsi8hQMfNLvJFAlrGgU=

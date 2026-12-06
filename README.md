@@ -19,46 +19,24 @@ package until the split ([AGT-85](https://openproject.home.romaine.life/wp/AGT-8
 
 ## Using it
 
-```text
-require forgejo.romaine.life/ordos/strip-store v0.1.0
-```
+The crate `strip-store` in `rust/` ([ATT-102](https://openproject.home.romaine.life/wp/ATT-102)):
+the Go package's tables, columns and JSON in them, so a Go and a Rust strip-owner open each
+other's `state.db`; the server answers over the same socket with the same Low-integrity rules.
+It takes [strip-protocol](https://forgejo.romaine.life/ordos/strip-protocol)'s crate and
+[gojson](https://forgejo.romaine.life/ordos/gojson). The Go package went with
+[ORD-50](https://openproject.home.romaine.life/wp/ORD-50), once no Go program imported it;
+v0.1.30 is the last tag with it.
 
-```go
-import (
-    "forgejo.romaine.life/ordos/strip-protocol"
-    "forgejo.romaine.life/ordos/strip-store"
-)
-
-store, err := stripstore.Open(filepath.Join(records.Dir(), "state.db"))
-server := stripstore.NewServer(store)
-records.UseLocal(server)
+```toml
+strip-store = { git = "https://forgejo.romaine.life/ordos/strip-store", tag = "<this repo's newest tag>" }
 ```
 
 ## Testing
 
-`go test ./...`, on temporary state folders; nothing reaches the live store or socket.
+`cargo test`, on temporary state folders; nothing reaches the live store or socket.
 
-## Shipping
-
-A library: the `release-module` topic in
-[pipeline-templates](https://forgejo.romaine.life/romaine-life/pipeline-templates)' `fleet.json`
-tags each merge that changes the code, and every fleet repository whose `go.mod` requires it
-gets a take-up. Forgejo pushes it to its public GitHub copy, which `proxy.golang.org` serves to
-builds outside CI.
-
-## Rust
-
-The same package as a Rust crate, in `rust/` beside the Go
-([ATT-102](https://openproject.home.romaine.life/wp/ATT-102)): the same tables, columns and
-JSON in them, so a Go and a Rust strip-owner open each other's `state.db`; the server answers
-over the same socket with the same Low-integrity rules. It takes
-[strip-protocol](https://forgejo.romaine.life/ordos/strip-protocol)'s crate and
-[gojson](https://forgejo.romaine.life/ordos/gojson). The Go stays until strip-owner and
-claude-pane have converted.
-
-```toml
-strip-store = { git = "https://forgejo.romaine.life/ordos/strip-store", tag = "v0.1.11" }
-```
+`compare/` is the Go's recorder, a module of its own that takes the Go package at v0.1.30;
+the comparisons below run it with Go on PATH.
 
 The comparison runs a sequence of operations on a Go and a Rust store and compares every
 answer and the final state, has each read the other's database, and has the Go read and write
@@ -66,7 +44,7 @@ the Rust's while the Rust store holds it open:
 
 ```text
 mkdir cmp
-CMP_DIR=$PWD/cmp go test ./compare/ -run TestCompareStore
+(cd compare && CMP_DIR=$PWD/../cmp go test . -run TestCompareStore)
 CMP_DIR=$PWD/cmp cargo test --release --test compare compare_with_go -- --nocapture
 ```
 
@@ -74,7 +52,7 @@ The import of the old `pr-strip` and `tmux-strip` folders, 300 cases of them, ea
 by the Go and the Rust into a store a few operations ran on first:
 
 ```text
-CMP_IMPORT=1 CMP_DIR=$PWD/cmp go test ./compare/ -run TestCompareImport
+(cd compare && CMP_IMPORT=1 CMP_DIR=$PWD/../cmp go test . -run TestCompareImport)
 CMP_IMPORT=1 CMP_DIR=$PWD/cmp cargo test --release --test compare compare_import -- --nocapture
 ```
 
@@ -97,3 +75,8 @@ driver's words; a saved state whose `cleared` is `null` keeps it `null`. One Go 
 on purpose, since a Go and a Rust strip-owner share one database
 ([RLSS-1](https://openproject.home.romaine.life/wp/RLSS-1)): recording a PR's state drops,
 in memory, the commit its problem was found on, until the store is next opened.
+
+## Shipping
+
+A library: the `release-module` topic tags each merge that changes the code, and a user takes
+the crate by that tag.
