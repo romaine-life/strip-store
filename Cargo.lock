@@ -391,7 +391,7 @@ dependencies = [
 
 [[package]]
 name = "strip-store"
-version = "0.1.32"
+version = "0.1.33"
 dependencies = [
  "gojson 0.1.0 (git+https://forgejo.romaine.life/ordos/gojson)",
  "gopath 0.1.0 (git+https://forgejo.romaine.life/ordos/gopath)",

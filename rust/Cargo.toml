@@ -1,6 +1,6 @@
 [package]
 name = "strip-store"
-version = "0.1.32"
+version = "0.1.33"
 edition = "2024"
 description = "strip-owner's side of the strip's data in Rust, as the Go package stripstore is: the SQLite store and the server that answers strip-protocol's call (ATT-102)"
 license = "MIT"

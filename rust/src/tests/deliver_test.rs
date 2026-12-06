@@ -123,7 +123,7 @@ fn post_lists_each_step() {
 | release at-claude | at-claude's release run published v0.1.149 |
 | release at-home-tools | at-home-tools's main took up at-claude v0.1.149; at-home-tools's release run published v0.3.2 |
 | release mgba | mgba's main took up at-claude v0.1.149; its run passed and made no release of it, so nothing of mgba is released or installed |
-| install at-claude | this PC's %LOCALAPPDATA%\\at-update\\tools.json (at-update's record) listed at-claude at v0.1.149 or later; strip-owner read no other PC's installs |"#;
+| install at-claude | this PC's at-update list (at-update's record) listed at-claude at v0.1.149 or later; strip-owner read no other PC's installs |"#;
     let got = d.post(&n, &usual, &at(day + 1900));
     assert_eq!(got, want);
     n.title = "Fix | the box".into();
