@@ -293,7 +293,7 @@ fn the_place_in_line_is_kept_and_the_pr_found_by_url() {
 }
 
 // Go's nil state or reading is NULL, which the columns refuse: the Go's store says so in its
-// driver's words, and so does this, and neither keeps it (found by compare_socket.rs).
+// driver's words, and so does this, and neither keeps it.
 #[test]
 fn a_nil_state_or_reading_is_refused_in_the_gos_words() {
     let (s, _path, _t) = open();
@@ -320,8 +320,7 @@ fn a_nil_state_or_reading_is_refused_in_the_gos_words() {
     assert!(s.account("claude").is_none(), "a refused reading was kept");
 }
 
-// A saved state whose dismissals are null keeps them null, as Go's nil map marshals (found
-// by compare.rs's compare_import).
+// A saved state whose dismissals are null keeps them null, as Go's nil map marshals.
 #[test]
 fn import_keeps_a_null_cleared_null() {
     let (s, _path, t) = open();
