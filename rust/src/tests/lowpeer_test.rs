@@ -25,7 +25,7 @@ fn low_requests() {
     };
     let commit = Note {
         host: "forgejo.romaine.life".into(),
-        repo: "ordos/fzt-frontend".into(),
+        repo: "ix/fzt-frontend".into(),
         merge: "abcdef0".into(),
         ..Note::default()
     };

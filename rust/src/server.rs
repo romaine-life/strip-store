@@ -742,12 +742,12 @@ mod tests {
             "Waiting for ATT-1, ATT-2 and ATT-3 to close"
         );
         assert_eq!(
-            hold_sentence("pull-request watch ordos/pr#7"),
+            hold_sentence("pull-request watch ix/pr#7"),
             "Waiting for pr #7's checks"
         );
         assert_eq!(
-            hold_sentence("pull-request ordos/pr#7"),
-            "Waiting on pull-request ordos/pr#7"
+            hold_sentence("pull-request ix/pr#7"),
+            "Waiting on pull-request ix/pr#7"
         );
         assert_eq!(hold_sentence("x a/b#1#2"), "Waiting on x a/b#1#2");
         assert_eq!(
