@@ -16,7 +16,7 @@ fn hold(session: &str, label: &str) -> HoldRequest {
     }
 }
 
-/// AGT-48: a PR handed over is waited on by where it stands: its CI, merge-queue's merge,
+/// AGT-48: a PR handed over is waited on by where it stands: its CI, anvil's merge,
 /// the run on its merge commit, then the rest of its delivery.
 #[test]
 fn a_pr_handed_over_is_waited_on_by_its_phase() {
