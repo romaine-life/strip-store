@@ -177,7 +177,7 @@ pub(crate) struct Row {
     pub stale: bool,
     /// session to pane
     pub links: BTreeMap<String, String>,
-    /// handed over: merge-queue or, on GitHub, strip-owner lands it
+    /// handed over: anvil or, on GitHub, strip-owner lands it
     pub land: bool,
     /// what stops it landing
     pub problem: String,

@@ -274,7 +274,7 @@ fn call_reaches_the_owner_over_its_socket() {
     let _ = ServerLocal(server);
 }
 
-// merge-queue's place and the PR it links come from a read of the whole PR: they survive a
+// anvil's place and the PR it links come from a read of the whole PR: they survive a
 // restart, a note without a read keeps them, and any side panel finds the PR by its URL.
 #[test]
 fn the_place_in_line_is_kept_and_the_pr_found_by_url() {
