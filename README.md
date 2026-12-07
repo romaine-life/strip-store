@@ -2,7 +2,7 @@
 
 strip-owner's side of the strip's data: the SQLite store of which conversation holds which
 pull request and how each lands and is delivered, its work packages, approvals, runs and
-timings, and the server that answers [strip-protocol](https://forgejo.romaine.life/ordos/strip-protocol)'s
+timings, and the server that answers [strip-protocol](https://forgejo.romaine.life/ix/strip-protocol)'s
 `Call` over strip-owner's socket.
 
 - `Open` and `Store`: the records on disk (strip-owner keeps them in `state.db` in the strip's state folder).
@@ -22,13 +22,13 @@ package until the split ([AGT-85](https://openproject.home.romaine.life/wp/AGT-8
 The crate `strip-store` in `rust/` ([ATT-102](https://openproject.home.romaine.life/wp/ATT-102)):
 the Go package's tables, columns and JSON in them, so a Go and a Rust strip-owner open each
 other's `state.db`; the server answers over the same socket with the same Low-integrity rules.
-It takes [strip-protocol](https://forgejo.romaine.life/ordos/strip-protocol)'s crate and
-[gojson](https://forgejo.romaine.life/ordos/gojson). The Go package went with
+It takes [strip-protocol](https://forgejo.romaine.life/ix/strip-protocol)'s crate and
+[gojson](https://forgejo.romaine.life/ix/gojson). The Go package went with
 [ORD-50](https://openproject.home.romaine.life/wp/ORD-50), once no Go program imported it;
 v0.1.30 is the last tag with it.
 
 ```toml
-strip-store = { git = "https://forgejo.romaine.life/ordos/strip-store", tag = "<this repo's newest tag>" }
+strip-store = { git = "https://forgejo.romaine.life/ix/strip-store", tag = "<this repo's newest tag>" }
 ```
 
 ## Testing
