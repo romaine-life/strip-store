@@ -1492,7 +1492,8 @@ fn remote_stalled(r: &Row) -> String {
 
 /// A problem's first line, its bold heading unwrapped.
 fn problem_heading(problem: &str) -> String {
-    let line = strip_protocol::gostr::cut(problem.trim(), "\n").0;
+    let problem = problem.trim();
+    let line = problem.split_once('\n').map_or(problem, |(first, _)| first);
     if let Some(h) = line.strip_prefix("**")
         && let Some(h) = h.strip_suffix("**")
     {
