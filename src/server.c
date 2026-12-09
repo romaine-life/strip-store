@@ -520,13 +520,22 @@ STATUS static enum status sv_pr(struct sstore_server *sv, str params, struct buf
 STATUS static enum status sv_save(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
     struct sproto_save_request r = {0};
     if (SV_DECODE(sproto_save_request, &r) != status_ok) return status_failed;
-    str state = r.state.some ? buf_str(&r.state.value) : STR("");
+    // The state is Go's []byte, base64 on the wire as conversation writes it: the store keeps its
+    // bytes.
+    struct buf bytes;
+    buf_init(&bytes, alloc_heap());
+    enum status st = status_ok;
+    if (r.state.some) st = sproto_bytes_decode(buf_str(&r.state.value), &bytes, err);
+    str state = buf_str(&bytes);
     bool saved = false;
-    enum status st = sstore_save(sv->store, buf_str(&r.id), r.version, r.state.some ? &state : nullptr, &saved, err);
+    if (st == status_ok) {
+        st = sstore_save(sv->store, buf_str(&r.id), r.version, r.state.some ? &state : nullptr, &saved, err);
+    }
     if (st == status_ok) {
         if (saved) sv_changed(sv);
         sv_json_bool(saved, result);
     }
+    buf_drop(&bytes);
     decl_drop(&sproto_save_request_decl, &r);
     return st;
 }

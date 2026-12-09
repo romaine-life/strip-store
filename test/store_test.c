@@ -377,3 +377,33 @@ TEST(an_answer_is_html_escaped_on_the_wire) {
     serving_stop(&s);
     opened_drop(&o);
 }
+
+// A save over the wire carries the state as Go's []byte, base64, as conversation answers it: the
+// store keeps the bytes, and a state that isn't base64 is refused with Go's words.
+TEST(a_saved_state_reads_back_as_it_was_sent) {
+    struct opened o = open_store();
+    struct sstore_server *sv;
+    sstore_server_new(o.s, nullptr, &sv);
+    struct buf state = fresh();
+    sproto_bytes_encode(STR("{\"focus\":{\"team\":\"x\"}}"), &state);
+    struct buf params = fresh();
+    buf_format(&params, "{\"ID\":\"claude-one\",\"Version\":0,\"State\":\"%.*s\"}", (int)state.len, state.ptr);
+    struct buf saved = answer(sv, "save", B(params));
+    EXPECT_STR_EQ(B(saved), STR("true"));
+    struct sproto_conversation c = conversation(o.s, "claude-one", "one");
+    struct buf back = state_of(&c);
+    EXPECT_STR_EQ(B(back), STR("{\"focus\":{\"team\":\"x\"}}"));
+    struct buf result = fresh();
+    struct error err;
+    EXPECT(sstore_server_dispatch(sv, STR("save"), STR("{\"ID\":\"claude-one\",\"Version\":1,\"State\":\"{x\"}"),
+                                  &result, &err) != status_ok);
+    EXPECT_STR_EQ(error_text(&err), STR("illegal base64 data at input byte 0"));
+    buf_drop(&result);
+    buf_drop(&back);
+    decl_drop(&sproto_conversation_decl, &c);
+    buf_drop(&saved);
+    buf_drop(&params);
+    buf_drop(&state);
+    sstore_server_free(sv);
+    opened_drop(&o);
+}
