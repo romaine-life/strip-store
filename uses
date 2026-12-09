@@ -11,5 +11,7 @@ ix/platform
 ix/logline
 # strip-protocol's world, which its header reads.
 ix/language
+# SQLite's memory through ix/base's heap, set once for the process (ORD-384).
+ix/sqlite-world
 # The database: sqlite.org's own amalgamation, the world's one SQLite (ORD-326).
 sqlite

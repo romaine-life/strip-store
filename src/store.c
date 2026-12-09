@@ -1671,7 +1671,7 @@ static void free_store(struct sstore_store *s) {
 }
 
 STATUS static enum status open_inner(str path, struct sstore_store *s, struct error *err) {
-    sstore_sqlite_memory();
+    sqlite_world_memory();
     struct buf name;
     buf_init(&name, alloc_heap());
     buf_put(&name, path);
