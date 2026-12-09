@@ -64,8 +64,8 @@ TEST(post_lists_each_step) {
                    "[reviewer's] | part for it (ATC-153)\",\"url\":\"https://forgejo/o/at-claude/pulls/154\","
                    "\"opened\":%lld,\"ciStarted\":%lld,\"ciFinished\":%lld,\"merged\":%lld,\"releaseStarted\":%lld,"
                    "\"released\":%lld",
-                   (long long)d0, (long long)(d0 + 60), (long long)(d0 + 420), (long long)(d0 + 1080),
-                   (long long)(d0 + 1100), (long long)(d0 + 1500));
+                   (long long)d0, (long long)d0 + 60, (long long)d0 + 420, (long long)d0 + 1080,
+                   (long long)d0 + 1100, (long long)d0 + 1500);
     struct sproto_note n = note_at(fields);
     char json[2048];
     (void)snprintf(
@@ -78,7 +78,7 @@ TEST(post_lists_each_step) {
         "\"since\":0,\"steps\":[{\"stage\":\"" SPROTO_STAGE_DOWNSTREAM "\",\"at\":%lld,\"took\":0}]},"
         "{\"repo\":\"o/mgba\",\"needs\":\"o/at-claude v0.1.149\",\"unreleased\":\"https://run/8\",\"released\":true,"
         "\"since\":0,\"steps\":[{\"stage\":\"" SPROTO_STAGE_DOWNSTREAM "\",\"at\":%lld,\"took\":100}]}]}",
-        (long long)(d0 + 1520), (long long)(d0 + 1860), (long long)(d0 + 1600), (long long)(d0 + 1700));
+        (long long)d0 + 1520, (long long)d0 + 1860, (long long)d0 + 1600, (long long)d0 + 1700);
     struct sproto_delivery d = delivery_json(json);
     struct sproto_usual usual = {.seconds = usual_post};
     const char *want =
@@ -227,13 +227,13 @@ TEST(post_names_main_ci_for_a_repo_with_no_release) {
                    "\"repo\":\"o/home\",\"title\":\"Wake the window\",\"url\":\"https://forgejo/o/home/pulls/522\","
                    "\"opened\":%lld,\"merged\":%lld,\"releaseStarted\":%lld,\"released\":%lld,"
                    "\"releaseRun\":\"https://forgejo/o/home/actions/runs/1227\"",
-                   (long long)d0, (long long)(d0 + 780), (long long)(d0 + 940), (long long)(d0 + 976));
+                   (long long)d0, (long long)d0 + 780, (long long)d0 + 940, (long long)d0 + 976);
     struct sproto_note n = note_at(fields);
     char json[512];
     (void)snprintf(json, sizeof json,
                    "{\"done\":true,\"targets\":[{\"repo\":\"o/home\",\"released\":true,\"since\":0,\"steps\":[{"
                    "\"stage\":\"" SPROTO_STAGE_RELEASE "\",\"at\":%lld,\"took\":36}]}]}",
-                   (long long)(d0 + 976));
+                   (long long)d0 + 976);
     struct sproto_delivery d = delivery_json(json);
     struct buf got = post(&d, &n, (struct sproto_usual){.seconds = usual_none}, at(d0 + 1400));
     EXPECT_CONTAINS(B(got), "| main CI | home [passed](https://forgejo/o/home/actions/runs/1227) |");
@@ -260,7 +260,7 @@ TEST(post_names_the_commit_the_nas_applied) {
     (void)snprintf(fields, sizeof fields,
                    "\"host\":\"forgejo.romaine.life\",\"repo\":\"o/nas-backup\",\"title\":\"Back up the photos\","
                    "\"url\":\"https://forgejo.romaine.life/o/nas-backup/pulls/12\",\"opened\":%lld,\"merged\":%lld",
-                   (long long)d0, (long long)(d0 + 600));
+                   (long long)d0, (long long)d0 + 600);
     struct sproto_note n = note_at(fields);
     char json[1024];
     (void)snprintf(json, sizeof json,
@@ -268,7 +268,7 @@ TEST(post_names_the_commit_the_nas_applied) {
                    "\"deployed\":true,\"onNAS\":true,\"applier\":\"homesvc/nas\",\"nasCommit\":"
                    "\"0123456789abcdef0123456789abcdef01234567\",\"since\":0,\"steps\":[{\"stage\":\"" SPROTO_STAGE_RELEASE
                    "\",\"at\":%lld,\"took\":0},{\"stage\":\"" SPROTO_STAGE_APPLY "\",\"at\":%lld,\"took\":120}]}]}",
-                   (long long)(d0 + 605), (long long)(d0 + 725));
+                   (long long)d0 + 605, (long long)d0 + 725);
     struct sproto_delivery d = delivery_json(json);
     struct buf got = post(&d, &n, (struct sproto_usual){.seconds = usual_apply}, at(d0 + 800));
     // The applier's row links the commit it applied; how it words it is strip-protocol's, pinned
