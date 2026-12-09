@@ -34,7 +34,7 @@ size_t sstore_search(const void *items, size_t len, size_t size, str key, bool *
 
 void *sstore_list_insert(struct allocator **a, void *items, size_t *len, size_t *cap, size_t size, size_t align,
                      struct allocator *alloc, size_t at_index) {
-    void **ptr = items;
+    void **ptr = (void **)items;
     if (*a == nullptr) *a = alloc;
     if (*len == *cap) {
         size_t next = *cap == 0 ? 4 : *cap * 2;

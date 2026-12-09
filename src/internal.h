@@ -18,7 +18,15 @@ size_t sstore_search(const void *items, size_t len, size_t size, str key, bool *
 void *sstore_list_insert(struct allocator **a, void *items, size_t *len, size_t *cap, size_t size, size_t align,
                      struct allocator *alloc, size_t at);
 void sstore_list_remove(void *items, size_t *len, size_t size, size_t at);
-#define SSTORE_SEARCH(list, key, found) sstore_search((list).items, (list).len, sizeof *(list).items, (key), (found))
+// A list with no items yet finds nothing, which this says where the analyzer sees it.
+static inline size_t sstore_search_in(const void *items, size_t len, size_t size, str key, bool *found) {
+    if (items == nullptr) {
+        *found = false;
+        return 0;
+    }
+    return sstore_search(items, len, size, key, found);
+}
+#define SSTORE_SEARCH(list, key, found) sstore_search_in((list).items, (list).len, sizeof *(list).items, (key), (found))
 #define SSTORE_INSERT(list, alloc, at)                                                                                 \
     ((typeof((list).items))sstore_list_insert(&(list).a, (void *)&(list).items, &(list).len, &(list).cap,             \
                                           sizeof *(list).items, alignof(typeof(*(list).items)), (alloc), (at)))

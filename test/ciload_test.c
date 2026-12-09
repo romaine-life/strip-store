@@ -63,7 +63,7 @@ TEST(the_line_is_in_each_repo_order_of_the_label) {
     EXPECT_STR_EQ(B(next.queue.items[0].url), STR("a1"));
     EXPECT_STR_EQ(B(next.queue.items[1].url), STR("b9"));
     EXPECT_STR_EQ(B(next.queue.items[2].url), STR("b7"));
-    struct sproto_known known;
+    struct sproto_known known = {0};
     sproto_ci_load_known(&next, alloc_heap(), &known);
     EXPECT_EQ(known.len, 3);
     for (size_t i = 0; i < known.len; i++) {

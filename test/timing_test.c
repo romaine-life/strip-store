@@ -54,7 +54,7 @@ TEST(usual_is_the_median_of_what_ran) {
                        "\"session\":\"s\",\"head\":\"h%d\",\"opened\":100,\"merged\":%lld,"
                        "\"checks\":[{\"name\":\"CI / build\",\"state\":\"" SPROTO_CHECK_PASSED "\",\"took\":%lld},"
                        "{\"name\":\"CI / pcs\",\"state\":\"" SPROTO_CHECK_SKIPPED "\"}]}",
-                       i + 1, i, i, (long long)(100 + took[i]), (long long)took[i]);
+                       i + 1, i, i, (long long)took[i] + 100, (long long)took[i]);
         for (int k = 0; k < 2; k++) {
             note(o.s, note_json(json)); // read twice, counted once
         }
