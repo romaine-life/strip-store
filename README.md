@@ -31,6 +31,15 @@ v0.1.30 is the last tag with it.
 strip-store = { git = "https://forgejo.romaine.life/ix/strip-store", tag = "<this repo's newest tag>" }
 ```
 
+## The C port
+
+[ORD-326](https://openproject.home.romaine.life/wp/ORD-326) ports the crate to C, in three
+steps; the Rust stays until the last. `include/sstore.h` is the store so far: it opens
+`state.db` as the Rust does (WAL, synchronous NORMAL, a busy timeout of 5 s, the same tables,
+migrations and JSON) on sqlite.org's own amalgamation, the world's one SQLite, and holds the
+records, timings, readings, cursors, ticket records and the import. The landing and the server
+follow. Built with Ammon (`ammon .`), its tests in `test/`.
+
 ## Testing
 
 `cargo test`, on temporary state folders; nothing reaches the live store or socket.
