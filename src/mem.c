@@ -1,6 +1,6 @@
 // house: pointer-arithmetic
 // The store's memory: the sorted lists' places, a declared value copied or compared field by
-// field (the Rust's derived Clone and PartialEq), and SQLite's allocation through ix/base's heap.
+// field (the Rust's derived Clone and PartialEq).
 #include "internal.h"
 
 static const void *at_const(const void *base, size_t offset) {
@@ -200,80 +200,6 @@ static bool equal_one(const struct decl_type *t, const void *x, const void *y) {
 
 bool sstore_equal(const struct decl_type *type, const void *x, const void *y) {
     return equal_one(type, x, y);
-}
-
-// ---- SQLite's memory (SQLITE_CONFIG_MALLOC)
-//
-// Each block keeps its size in a header of SSTORE_HEADER bytes, which SQLite's xSize reads.
-
-enum : size_t { SSTORE_HEADER = 16 };
-
-static void *sqlite_grab(int n) {
-    size_t size = (size_t)n;
-    char *p = alloc_grab(alloc_heap(), 1, size + SSTORE_HEADER, SSTORE_HEADER, ALLOC_SITE);
-    memcpy(p, &size, sizeof size);
-    return p + SSTORE_HEADER;
-}
-
-static size_t sqlite_size_of(void *p) {
-    size_t size = 0;
-    memcpy(&size, (char *)p - SSTORE_HEADER, sizeof size);
-    return size;
-}
-
-static void sqlite_free(void *p) {
-    if (p == nullptr) return;
-    size_t size = sqlite_size_of(p);
-    alloc_drop(alloc_heap(), (char *)p - SSTORE_HEADER, 1, size + SSTORE_HEADER, SSTORE_HEADER, ALLOC_SITE);
-}
-
-static void *sqlite_resize(void *p, int n) {
-    size_t size = (size_t)n;
-    size_t old = sqlite_size_of(p);
-    char *q = alloc_resize(alloc_heap(), (char *)p - SSTORE_HEADER, old + SSTORE_HEADER, size + SSTORE_HEADER, 1, SSTORE_HEADER,
-                           ALLOC_SITE);
-    memcpy(q, &size, sizeof size);
-    return q + SSTORE_HEADER;
-}
-
-static int sqlite_size(void *p) {
-    return (int)sqlite_size_of(p);
-}
-
-static int sqlite_roundup(int n) {
-    return (n + 7) & ~7;
-}
-
-static int sqlite_init(void *context) {
-    (void)context;
-    return SQLITE_OK;
-}
-
-static void sqlite_shutdown(void *context) {
-    (void)context;
-}
-
-static const sqlite3_mem_methods sqlite_memory = {
-    .xMalloc = sqlite_grab,
-    .xFree = sqlite_free,
-    .xRealloc = sqlite_resize,
-    .xSize = sqlite_size,
-    .xRoundup = sqlite_roundup,
-    .xInit = sqlite_init,
-    .xShutdown = sqlite_shutdown,
-};
-
-static struct platform_mutex sqlite_once = PLATFORM_MUTEX_INIT;
-static bool sqlite_set;
-
-void sstore_sqlite_memory(void) {
-    platform_mutex_lock(&sqlite_once);
-    if (!sqlite_set) {
-        // SQLITE_MISUSE when SQLite was started already in this process, which keeps its own.
-        (void)sqlite3_config(SQLITE_CONFIG_MALLOC, &sqlite_memory);
-        sqlite_set = true;
-    }
-    platform_mutex_unlock(&sqlite_once);
 }
 
 void sstore_list_drop(const struct decl_type *type, void *list) {

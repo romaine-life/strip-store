@@ -5,7 +5,7 @@
 
 #include "../include/sstore.h"
 #include <platform.h>
-#include <sqlite3.h>
+#include <sqlite_world.h>
 #include <string.h>
 
 // ---- sorted lists (mem.c)
@@ -38,10 +38,6 @@ void sstore_copy(const struct decl_type *type, const void *src, void *dst, struc
 bool sstore_equal(const struct decl_type *type, const void *x, const void *y);
 // Drops a list(record) or list(string) of type's items, leaving it empty.
 void sstore_list_drop(const struct decl_type *type, void *list);
-
-// Sets SQLite's allocation to ix/base's heap once in the process, before its first connection
-// (kb c-world-memory-model).
-void sstore_sqlite_memory(void);
 
 // ---- the records in memory (store.rs)
 

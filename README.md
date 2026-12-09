@@ -36,7 +36,9 @@ byte for byte: answers go out HTML-escaped, as Go's Encoder wrote them.
 It sits on [ix/base](https://forgejo.romaine.life/ix/base),
 [ix/decl](https://forgejo.romaine.life/ix/decl), strip-protocol,
 [ix/platform](https://forgejo.romaine.life/ix/platform) (the socket, the lock, threads and the
-clock) and sqlite.org's own amalgamation, the world's one SQLite, all named in `uses`.
+clock), sqlite.org's own amalgamation, the world's one SQLite, and
+[ix/sqlite-world](https://forgejo.romaine.life/ix/sqlite-world), which gives SQLite ix/base's heap,
+all named in `uses`.
 
 ## The layout
 
