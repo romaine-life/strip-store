@@ -57,13 +57,6 @@ struct sstore_pairs {
     size_t cap;
 };
 
-// A list of notes, laid out as decl's list(record(sproto_note)).
-struct sstore_notes {
-    struct allocator *a;
-    struct sproto_note *items;
-    size_t len;
-    size_t cap;
-};
 
 // One PR as the store holds it.
 struct sstore_row {
@@ -170,7 +163,6 @@ void sstore_pairs_set(struct sstore_pairs *p, str key, str value);
 bool sstore_names_has(const struct sstore_names *n, str name);
 void sstore_names_add(struct sstore_names *n, str name);
 void sstore_names_remove(struct sstore_names *n, str name);
-void sstore_notes_drop(struct sstore_notes *l);
 
 // The row at key, nullptr for none (until the rows next change).
 struct sstore_row *sstore_row_at(struct sstore_store *s, str key);
@@ -283,6 +275,12 @@ void sstore_rollback(sqlite3 *db);
 // JSON as Go's json.Marshal writes it, through decl; a list as Go writes a nil slice: null when
 // empty.
 void sstore_marshal(const struct decl_type *type, const void *value, struct buf *out);
+
+// The one line a session hears of its request's decision.
+void sstore_grant_outcome(const struct sstore_approval_rec *a, struct sproto_clock now, struct buf *out);
+
+// Go's path.Base: the last element, trailing slashes dropped; "." for none, "/" for only slashes.
+str sstore_path_base(str p);
 
 // Whether s and the zero-terminated literal are the same.
 bool sstore_is(str s, const char *literal);

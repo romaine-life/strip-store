@@ -95,6 +95,114 @@ void sstore_ticket_records_drop(struct sstore_ticket_records *l);
 // The work package's project-based ID, as its URL ends (Go's path.Base).
 str sstore_ticket_id(const struct sstore_ticket_record *r);
 
+// A list of notes, laid out as decl's list(record(sproto_note)).
+struct sstore_notes {
+    struct allocator *a;
+    struct sproto_note *items;
+    size_t len;
+    size_t cap;
+};
+void sstore_notes_drop(struct sstore_notes *l);
+
+// A merged PR still on its way to delivered.
+struct sstore_delivering_prs {
+    struct allocator *a;
+    struct sstore_delivering_pr {
+        struct sproto_note note;
+        struct sproto_delivery delivery;
+    } *items;
+    size_t len;
+    size_t cap;
+};
+void sstore_delivering_prs_drop(struct sstore_delivering_prs *l);
+
+// A PR landing with something for its session to fix, found on head.
+struct sstore_problems {
+    struct allocator *a;
+    struct sstore_problem {
+        struct sproto_note note;
+        struct buf head;
+    } *items;
+    size_t len;
+    size_t cap;
+};
+void sstore_problems_drop(struct sstore_problems *l);
+
+// Something a session hasn't heard (land.go's Tell). key is the PR it tells of, the approval, or
+// SSTORE_LANDED_KEY, "" for lines from the card (asks is then the newest one's id, not 0). The rest
+// is what sstore_told checks it against.
+struct sstore_tell {
+    struct buf session;
+    struct buf text;
+    struct buf key;
+    struct buf problem;
+    bool done;
+    bool has_landed;
+    struct sstore_names landed;
+    int64_t asks;
+    bool remote;
+    bool approval;
+};
+void sstore_tell_drop(struct sstore_tell *t);
+
+// A PR's key and the phase it is in, in the keys' order.
+struct sstore_phases {
+    struct allocator *a;
+    struct sstore_phase {
+        struct buf key;
+        struct buf phase;
+    } *items;
+    size_t len;
+    size_t cap;
+};
+void sstore_phases_drop(struct sstore_phases *l);
+
+// A grant waiting for Nelson, and the session that asked.
+struct sstore_pending_approvals {
+    struct allocator *a;
+    struct sstore_pending_approval {
+        struct buf session;
+        struct sstore_approval approval;
+    } *items;
+    size_t len;
+    size_t cap;
+};
+void sstore_pending_approvals_drop(struct sstore_pending_approvals *l);
+
+// A workflow run as its events said it: first is the status its first event said, seen when that
+// was sent, started when an event first said it was running, stopped when one first said it was
+// over.
+#define SSTORE_RUN(X)                                                                                              \
+    X(string, repo, "repo")                                                                                        \
+    X(i64, number, "number")                                                                                       \
+    X(i64, id, "id")                                                                                               \
+    X(string, workflow, "workflow")                                                                                \
+    X(string, event, "event")                                                                                      \
+    X(string, status, "status")                                                                                    \
+    X(string, first, "first")                                                                                      \
+    X(string, sha, "sha")                                                                                          \
+    X(i64, seen, "seen")                                                                                           \
+    X(i64, started, "started")                                                                                     \
+    X(i64, stopped, "stopped")
+DECL_RECORD(sstore_run, SSTORE_RUN);
+struct sstore_runs {
+    struct allocator *a;
+    struct sstore_run *items;
+    size_t len;
+    size_t cap;
+};
+void sstore_runs_drop(struct sstore_runs *l);
+// Whether a run's status says it is over; whether the run is over; whether its first event came
+// while it waited, so it was seen from its start.
+bool sstore_run_over(str status);
+bool sstore_run_is_over(const struct sstore_run *r);
+bool sstore_run_whole(const struct sstore_run *r);
+
+// What a session that chose to continue hears it will get.
+#define SSTORE_CONTINUE_LINE                                                                                       \
+    "strip-owner wakes this session once the PRs it named have all landed, with their release records "         \
+    "together, and leaves their work package open. A PR it didn't name lands as any other, waking nobody."
+
 // Every conversation's saved state, by its id, in the ids' order.
 struct sstore_states {
     struct allocator *a;
@@ -174,6 +282,119 @@ STATUS enum status sstore_ticket_records(struct sstore_store *s, struct allocato
 // Records that key's release record is on its work package; ends key's record.
 STATUS enum status sstore_ticket_commented(struct sstore_store *s, str key, struct error *err);
 STATUS enum status sstore_ticket_recorded(struct sstore_store *s, str key, struct error *err);
+
+// ---- landing (api.rs's second half)
+//
+// A note names its PR by its key (sproto_note_key); what a function gives is from a, or appended
+// to out.
+
+// Every PR handed over that hasn't finished, into *out.
+void sstore_in_flight(struct sstore_store *s, struct allocator *a, struct sstore_notes *out);
+// session claims the PR if nobody owns it; fails "<key> isn't recorded" for one not recorded.
+STATUS enum status sstore_own(struct sstore_store *s, const struct sproto_note *n, str session, struct error *err);
+// The session that owns the PR, "" for none.
+void sstore_owner(struct sstore_store *s, const struct sproto_note *n, struct buf *out);
+// The owner, from, gives the PR's landing to to, "" to free it. A continue on it is dropped: it
+// was the giver's choice, not the new owner's (SES-465).
+STATUS enum status sstore_give(struct sstore_store *s, const struct sproto_note *n, str from, str to,
+                               struct error *err);
+// Has session go on once the PR lands (ATC-295): it must be one the session handed over, still in
+// flight. Appends what it will hear (SSTORE_CONTINUE_LINE) to said.
+STATUS enum status sstore_choose_continue(struct sstore_store *s, str session, const struct sproto_note *n,
+                                          struct buf *said, struct error *err);
+// Whether the PR has its session go on once it lands.
+bool sstore_continues(struct sstore_store *s, const struct sproto_note *n);
+// The session whose window is alerted now the PR is delivered, "" for none.
+void sstore_alert_for(struct sstore_store *s, const struct sproto_note *n, struct buf *out);
+// The session whose window shows the PR's release record, and that record; neither for none.
+void sstore_show_for(struct sstore_store *s, const struct sproto_note *n, struct buf *session, struct buf *record);
+// Marks a recorded PR for landing; its note's session owns it if nobody does.
+STATUS enum status sstore_hand(struct sstore_store *s, const struct sproto_note *n, struct error *err);
+// Whether a GitHub PR is next to land in its repo; whether a PR is marked for landing and not
+// finished.
+bool sstore_front(struct sstore_store *s, const struct sproto_note *n);
+bool sstore_landing(struct sstore_store *s, const struct sproto_note *n);
+// Records what stops a PR landing, with the head it was found on, and says (*news) whether that is
+// news.
+STATUS enum status sstore_trouble(struct sstore_store *s, const struct sproto_note *n, str problem, str head,
+                                  bool *news, struct error *err);
+// What stops a PR landing or delivering that its session is to hear.
+void sstore_problem(struct sstore_store *s, const struct sproto_note *n, struct buf *out);
+// The PR with key has nothing for its owner to hear under its own key.
+bool sstore_quiet(struct sstore_store *s, str key);
+// session's PRs landing with a problem found on a head, into *out.
+void sstore_problems(struct sstore_store *s, str session, struct allocator *a, struct sstore_problems *out);
+// Clears a PR's problem once its head is no longer the one it was found on (*cleared).
+STATUS enum status sstore_moot(struct sstore_store *s, const struct sproto_note *n, str head, bool *cleared,
+                               struct error *err);
+// The first thing session hasn't heard, into *out (*some false for nothing).
+STATUS enum status sstore_next(struct sstore_store *s, str session, struct allocator *a, struct sstore_tell *out,
+                               bool *some, struct error *err);
+// Marks t heard by its session, once its window has taken it, and says (*marked) whether it marked
+// anything.
+STATUS enum status sstore_told(struct sstore_store *s, const struct sstore_tell *t, bool *marked, struct error *err);
+// Whether the PR is on its way to delivered; every merged PR still on its way, into *out.
+bool sstore_is_delivering(struct sstore_store *s, const struct sproto_note *n);
+void sstore_delivering(struct sstore_store *s, struct allocator *a, struct sstore_delivering_prs *out);
+// Records how far the PR's delivery has come and what stops it, and says (*news) whether that is
+// news.
+STATUS enum status sstore_deliver(struct sstore_store *s, const struct sproto_note *n, const struct sproto_delivery *d,
+                                  str problem, bool *news, struct error *err);
+// What session waits for, as its window's hold names it, "" for nothing.
+void sstore_waiting(struct sstore_store *s, str session, struct buf *out);
+// The phase of each PR session waits on, by key.
+void sstore_waiting_phases(struct sstore_store *s, str session, struct allocator *a, struct sstore_phases *out);
+// The PRs session waits on from outside, by key.
+void sstore_remote_waits(struct sstore_store *s, str session, struct allocator *a, struct sstore_names *out);
+// The PR named repo #number that session most likely means, its key and phase; false for none.
+bool sstore_phase_of(struct sstore_store *s, str session, str repo, int64_t number, struct buf *key,
+                     struct buf *phase);
+// session waits on the PR from outside (AGT-59).
+STATUS enum status sstore_wait(struct sstore_store *s, const struct sproto_note *n, str session, struct error *err);
+// Marks a PR someone waits on for following, and says (*delivering) whether it is delivering.
+STATUS enum status sstore_follow_waited(struct sstore_store *s, const struct sproto_note *n, bool *delivering,
+                                        struct error *err);
+// Whether session's remote wait on the PR is over.
+bool sstore_remote_over(struct sstore_store *s, const struct sproto_note *n, str session);
+
+// Records a grant session asked for, filed at filed.
+STATUS enum status sstore_add_approval(struct sstore_store *s, str session, const struct sstore_approval *ap,
+                                       int64_t filed, struct error *err);
+// session's pending grant of kind, if any.
+bool sstore_pending_kind(struct sstore_store *s, str session, str kind, struct allocator *a,
+                         struct sstore_approval *out);
+// Every pending grant, by key, into *out.
+void sstore_pending_approvals(struct sstore_store *s, struct allocator *a, struct sstore_pending_approvals *out);
+// Records ap's decision, and says (*news) whether it was news.
+STATUS enum status sstore_decide(struct sstore_store *s, const struct sstore_approval *ap,
+                                 const struct sstore_decision *d, bool *news, struct error *err);
+// session's first pending grant as JSON, for its window, "" for none.
+void sstore_window_approval(struct sstore_store *s, str session, struct buf *out);
+// The posts and table rows of session's pending grants that hold it.
+void sstore_approval_posts(struct sstore_store *s, str session, struct sproto_clock now, struct allocator *a,
+                           struct sstore_names *posts, struct sstore_names *rows);
+
+// Records a run's event, sent at at, and gives the run as kept (*out, a's).
+STATUS enum status sstore_put_run(struct sstore_store *s, str repo, str sha, const struct sproto_run_event *e,
+                                  int64_t at, struct allocator *a, struct sstore_run *out, struct error *err);
+// The run repo's number, if it is kept whole since runs were kept.
+bool sstore_known_run(struct sstore_store *s, str repo, int64_t number, struct allocator *a, struct sstore_run *out);
+// Every run on repo's commit sha, newest first; every whole run of repo's workflow seen since
+// since, newest first. Each says (*complete) whether the list is complete since since.
+void sstore_runs_on(struct sstore_store *s, str repo, str sha, int64_t since, struct allocator *a,
+                    struct sstore_runs *out, bool *complete);
+void sstore_runs_of(struct sstore_store *s, str repo, str workflow, int64_t since, struct allocator *a,
+                    struct sstore_runs *out, bool *complete);
+// Records from when runs are kept.
+STATUS enum status sstore_set_runs_from(struct sstore_store *s, int64_t at, struct error *err);
+
+// The held block's post for the PR with key, "" for none; hide drops the head's checks that say
+// nothing (a null check for none).
+void sstore_hold_post(struct sstore_store *s, str key, bool remote, struct sproto_hide hide, struct sproto_clock now,
+                      struct buf *out);
+// The PR's row in a held block's table (link) and what is under way for it (heading); false for
+// none.
+bool sstore_hold_line(struct sstore_store *s, str key, bool remote, struct buf *link, struct buf *heading);
 
 // Moves what pr-strip and tmux-strip kept in files under base into the store, then removes their
 // folders.
