@@ -1,6 +1,5 @@
-// land_test.go, as the Rust carried it over (tests/land_test.rs), but for its test of a hand-over
-// read at once through the server, which comes with the server.
-#include "landing.h"
+// land_test.go, as the Rust carried it over (tests/land_test.rs).
+#include "serving.h"
 
 static bool trouble(struct sstore_store *s, const struct sproto_note *n, const char *problem, const char *head) {
     bool news = false;
@@ -284,5 +283,35 @@ TEST(a_session_landing_several_prs_names_the_first_handed_over) {
     for (int i = 0; i < 3; i++) {
         decl_drop(&sproto_note_decl, &notes[i]);
     }
+    opened_drop(&o);
+}
+
+// The key of the PR the server says was handed over.
+static void handed_key(void *context, const struct sproto_note *n) {
+    sproto_note_key(n, context);
+}
+
+TEST(a_hand_over_is_read_at_once) {
+    struct opened o = open_store();
+    struct sproto_note n = note_json("{\"host\":\"h\",\"repo\":\"o/r\",\"number\":1,\"title\":\"t\",\"url\":\"u\","
+                                     "\"state\":\"merged\",\"detail\":\"\",\"updated\":0,\"pane\":\"\","
+                                     "\"session\":\"\"}");
+    note_copy(o.s, &n);
+    struct buf read = fresh();
+    struct sstore_hooks hooks = {.context = &read, .handed = handed_key};
+    struct sstore_server *sv;
+    sstore_server_new(o.s, &hooks, &sv);
+    struct buf said = answer(sv, "land",
+                             STR("{\"host\":\"h\",\"repo\":\"o/r\",\"number\":1,\"title\":\"\",\"url\":\"\","
+                                 "\"state\":\"\",\"detail\":\"\",\"updated\":0,\"pane\":\"\",\"session\":\"\"}"));
+    EXPECT(is(said, "false"));
+    struct buf key = fresh();
+    sproto_note_key(&n, &key);
+    EXPECT_STR_EQ(B(read), B(key));
+    EXPECT(sstore_is_delivering(o.s, &n));
+    buf_drop(&key);
+    buf_drop(&read);
+    sstore_server_free(sv);
+    decl_drop(&sproto_note_decl, &n);
     opened_drop(&o);
 }

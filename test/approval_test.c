@@ -1,7 +1,5 @@
-// approval_test.go, as the Rust carried it over (tests/approval_test.rs). The held block the
-// server makes of a request (its waiting_on) comes with the server; here the request's post is
-// read where the server takes it, sstore_approval_posts.
-#include "landing.h"
+// approval_test.go, as the Rust carried it over (tests/approval_test.rs).
+#include "serving.h"
 
 static struct sproto_clock now(void) {
     return (struct sproto_clock){.now = platform_unix_ns() / 1000000000};
@@ -44,18 +42,9 @@ static bool decide(struct sstore_store *s, const struct sstore_approval *a, stru
     return news;
 }
 
-// session's held posts, joined.
+// session's held block, as a server on s shows it.
 static struct buf posts_of(struct sstore_store *s, const char *session) {
-    struct sstore_names posts;
-    struct sstore_names rows;
-    sstore_approval_posts(s, str_from(session), now(), alloc_heap(), &posts, &rows);
-    struct buf all = fresh();
-    for (size_t i = 0; i < posts.len; i++) {
-        buf_put(&all, B(posts.items[i]));
-    }
-    sstore_names_drop(&posts);
-    sstore_names_drop(&rows);
-    return all;
+    return held_block(s, session);
 }
 
 static struct buf clock_at(int64_t at) {
@@ -186,13 +175,10 @@ TEST(an_approval_beside_a_pr_is_a_table_row) {
     struct sproto_note n = handed(o.s);
     struct sstore_approval a = approval(SPROTO_APPROVAL_AZURE, "", "az1", "https://a/az1", 0, "r", 0);
     add(o.s, "one", &a, 1);
-    struct sstore_names posts;
-    struct sstore_names rows;
-    sstore_approval_posts(o.s, STR("one"), now(), alloc_heap(), &posts, &rows);
-    CHECK_EQ(rows.len, 1);
-    EXPECT_STR_EQ(B(rows.items[0]), STR("| [Azure access](https://a/az1) | waiting for Nelson's decision |"));
-    sstore_names_drop(&posts);
-    sstore_names_drop(&rows);
+    struct buf got = held_block(o.s, "one");
+    EXPECT(str_starts_with(B(got), STR("**Waiting on 2 things**")));
+    EXPECT_CONTAINS(B(got), "| [Azure access](https://a/az1) | waiting for Nelson's decision |");
+    buf_drop(&got);
     decl_drop(&sstore_approval_decl, &a);
     decl_drop(&sproto_note_decl, &n);
     opened_drop(&o);

@@ -59,6 +59,32 @@ static uint32_t low_rune(str s, size_t *len, bool *valid) {
     return r;
 }
 
+// The escape Go's %q names c by, "" for none.
+static str low_named(uint32_t c) {
+    switch (c) {
+    case '"':
+        return STR("\\\"");
+    case '\\':
+        return STR("\\\\");
+    case 0x07:
+        return STR("\\a");
+    case 0x08:
+        return STR("\\b");
+    case 0x0C:
+        return STR("\\f");
+    case '\n':
+        return STR("\\n");
+    case '\r':
+        return STR("\\r");
+    case '\t':
+        return STR("\\t");
+    case 0x0B:
+        return STR("\\v");
+    default:
+        return STR("");
+    }
+}
+
 void sstore_go_quote(str s, struct buf *out) {
     buf_put_byte(out, '"');
     size_t i = 0;
@@ -66,27 +92,10 @@ void sstore_go_quote(str s, struct buf *out) {
         size_t n = 0;
         bool valid = false;
         uint32_t c = low_rune(str_slice(s, i, s.len - i), &n, &valid);
-        if (!valid) {
-            buf_format(out, "\\x%02x", (unsigned)c);
-        } else if (c == '"') {
-            buf_put(out, STR("\\\""));
-        } else if (c == '\\') {
-            buf_put(out, STR("\\\\"));
-        } else if (c == 0x07) {
-            buf_put(out, STR("\\a"));
-        } else if (c == 0x08) {
-            buf_put(out, STR("\\b"));
-        } else if (c == 0x0C) {
-            buf_put(out, STR("\\f"));
-        } else if (c == '\n') {
-            buf_put(out, STR("\\n"));
-        } else if (c == '\r') {
-            buf_put(out, STR("\\r"));
-        } else if (c == '\t') {
-            buf_put(out, STR("\\t"));
-        } else if (c == 0x0B) {
-            buf_put(out, STR("\\v"));
-        } else if (c < 0x20 || c == 0x7F) {
+        str named = valid ? low_named(c) : STR("");
+        if (named.len > 0) {
+            buf_put(out, named);
+        } else if (!valid || c < 0x20 || c == 0x7F) {
             buf_format(out, "\\x%02x", (unsigned)c);
         } else if ((c >= 0x80 && c <= 0x9F) || c == 0xAD || (c >= 0x200B && c <= 0x200F) ||
                    (c >= 0x2028 && c <= 0x202E) || (c >= 0x2060 && c <= 0x2064) || c == 0xFEFF) {
