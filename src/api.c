@@ -567,19 +567,7 @@ void sstore_ticket_records_drop(struct sstore_ticket_records *l) {
 }
 
 str sstore_ticket_id(const struct sstore_ticket_record *r) {
-    // Go's path.Base: the last element, trailing slashes dropped; "." for none, "/" for only slashes.
-    str p = buf_str(&r->ticket);
-    if (p.len == 0) return STR(".");
-    size_t end = p.len;
-    while (end > 0 && p.ptr[end - 1] == '/') {
-        end--;
-    }
-    if (end == 0) return STR("/");
-    size_t start = end;
-    while (start > 0 && p.ptr[start - 1] != '/') {
-        start--;
-    }
-    return str_slice(p, start, end - start);
+    return sstore_path_base(buf_str(&r->ticket));
 }
 
 STATUS enum status sstore_ticket_commented(struct sstore_store *s, str key, struct error *err) {
