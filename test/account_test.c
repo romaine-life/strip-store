@@ -1,6 +1,5 @@
-// account_test.go, as the Rust carried it over (tests/account_test.rs), but for its test of the
-// server, which comes with the server.
-#include "support.h"
+// account_test.go, as the Rust carried it over (tests/account_test.rs).
+#include "serving.h"
 
 static struct sproto_account_reading reading(int64_t observed, const char *json) {
     char text[256];
@@ -39,5 +38,27 @@ TEST(the_account_keeps_the_newest_reading) {
     CHECK(got.reading.some);
     EXPECT_STR_EQ(B(got.reading.value), STR("{\"a\":3}"));
     decl_drop(&sproto_account_reading_decl, &got);
+    opened_drop(&o);
+}
+
+// The side panel reads the newest reading whole, and nothing before one is held (ATC-252).
+TEST(the_account_reading_is_read_whole) {
+    struct opened o = open_store();
+    struct sstore_server *sv;
+    sstore_server_new(o.s, nullptr, &sv);
+    EXPECT(is(answer(sv, "account-reading", STR("\"claude\"")), "null"));
+    struct sproto_account_reading r = reading(7, "{\"five_hour\":null}");
+    bool kept = false;
+    struct error err;
+    must(sstore_set_account(o.s, &r, &kept, &err), &err);
+    decl_drop(&sproto_account_reading_decl, &r);
+    struct buf got = answer(sv, "account-reading", STR("\"claude\""));
+    struct sproto_account_reading back = {0};
+    must(decl_json_read(&sproto_account_reading_decl, B(got), &back, alloc_heap(), &err), &err);
+    EXPECT(back.observed == 7 && back.reading.some);
+    EXPECT_STR_EQ(B(back.reading.value), STR("{\"five_hour\":null}"));
+    decl_drop(&sproto_account_reading_decl, &back);
+    buf_drop(&got);
+    sstore_server_free(sv);
     opened_drop(&o);
 }

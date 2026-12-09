@@ -1,8 +1,7 @@
 // quietland_test.go, as the Rust carried it over (tests/quietland_test.rs). AGT-83: a clean landing
 // wakes nobody. These are a session's PRs, each linking the same work package, as handed over by
-// session one. The server's half of the first test (a continue asked over the socket) comes with
-// the server.
-#include "landing.h"
+// session one.
+#include "serving.h"
 
 #define QUIET_TICKET "https://openproject.home.romaine.life/wp/AGT-83"
 
@@ -80,11 +79,30 @@ TEST(a_continue_names_a_pr_the_session_has_in_flight) {
         EXPECT(!continues(o.s, refused[i]));
         buf_drop(&said);
     }
-    struct buf said = fresh();
-    struct error err;
-    must(sstore_choose_continue(o.s, STR("one"), &mine, &said, &err), &err);
-    EXPECT(is(said, SSTORE_CONTINUE_LINE));
+    struct sstore_server *sv;
+    sstore_server_new(o.s, nullptr, &sv);
+    EXPECT(refuses(sv, "continue", STR("{\"session\":\"one\"}")));
+    struct buf params = fresh();
+    buf_put(&params, STR("{\"note\":"));
+    decl_json_write(&sproto_note_decl, &mine, decl_json_compact, &params);
+    buf_put(&params, STR(",\"session\":\"one\"}"));
+    struct buf said = answer(sv, "continue", B(params));
+    struct buf line = fresh();
+    struct buf want = fresh();
+    buf_put(&line, STR(SSTORE_CONTINUE_LINE));
+    decl_json_write(&decl_string, &line, decl_json_compact, &want);
+    EXPECT_STR_EQ(B(said), B(want));
+    buf_drop(&want);
+    buf_drop(&line);
+    buf_drop(&said);
     EXPECT(continues(o.s, &mine) && !continues(o.s, &theirs));
+    buf_clear(&params);
+    buf_put(&params, STR("{\"note\":"));
+    decl_json_write(&sproto_note_decl, &theirs, decl_json_compact, &params);
+    buf_put(&params, STR(",\"session\":\"\"}"));
+    EXPECT(refuses(sv, "continue", B(params)));
+    buf_drop(&params);
+    sstore_server_free(sv);
     EXPECT_EQ(o.s->approvals.len, 0);
     decl_drop(&sproto_note_decl, &unhanded);
     decl_drop(&sproto_note_decl, &landed);

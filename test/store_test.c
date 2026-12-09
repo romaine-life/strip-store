@@ -1,6 +1,6 @@
-// store_test.go, as the Rust carried it over (tests/store_test.rs), but for its two tests of the
-// server, which come with the server.
-#include "support.h"
+// store_test.go, as the Rust carried it over (tests/store_test.rs), with a test of the answer's
+// line as it goes out.
+#include "serving.h"
 
 static bool save(struct sstore_store *s, const char *id, int64_t version, const char *state) {
     bool saved = false;
@@ -276,4 +276,104 @@ TEST(a_ticket_text_drops_the_layout_marks) {
     sstore_ticket_text(STR("<!-- a -->\nkept <!-- not -->\n<!-- b --> after\n<!-- c -->"), &out);
     EXPECT_STR_EQ(B(out), STR("kept <!-- not -->\n after"));
     buf_drop(&out);
+}
+
+// What a wait on o/r hears.
+struct waiter {
+    struct sstore_server *sv;
+    uint64_t mark;
+    struct platform_queue *got;
+};
+
+static uint64_t wait_for(struct sstore_server *sv, uint64_t seq, int64_t seconds) {
+    struct sproto_wait_request r = {.repo = fresh(), .seq = seq, .seconds = seconds};
+    buf_put(&r.repo, STR("o/r"));
+    uint64_t n = sstore_server_wait(sv, &r);
+    decl_drop(&sproto_wait_request_decl, &r);
+    return n;
+}
+
+static void wait_run(void *arg) {
+    struct waiter *w = arg;
+    uint64_t n = wait_for(w->sv, w->mark, 30);
+    (void)platform_queue_send(w->got, &n);
+}
+
+TEST(wait_wakes_on_news_and_not_on_another_repo) {
+    struct opened o = open_store();
+    struct sstore_server *sv;
+    sstore_server_new(o.s, nullptr, &sv);
+    struct waiter w = {
+        .sv = sv, .mark = sstore_server_mark(sv, STR("o/r")), .got = platform_queue_new(alloc_heap(), sizeof(uint64_t))};
+    struct platform_thread *t;
+    struct error err;
+    must(platform_thread_start(wait_run, &w, 0, "wait", &t, &err), &err);
+    sstore_server_bump(sv, STR("o/other"));
+    uint64_t got = 0;
+    EXPECT(platform_queue_recv_ms(w.got, &got, 50) == platform_recv_timeout);
+    sstore_server_bump(sv, STR("o/r"));
+    CHECK(platform_queue_recv_ms(w.got, &got, 5000) == platform_recv_got);
+    platform_thread_join(t);
+    EXPECT(got != w.mark);
+    uint64_t before = sstore_server_mark(sv, STR("o/r"));
+    sstore_server_bump(sv, STR(""));
+    EXPECT(wait_for(sv, before, 30) != before); // a reconnect must wake every wait
+    uint64_t now = sstore_server_mark(sv, STR("o/r"));
+    EXPECT(wait_for(sv, now, 0) == now);
+    platform_queue_unref(w.got);
+    sstore_server_free(sv);
+    opened_drop(&o);
+}
+
+TEST(call_reaches_the_owner_over_its_socket) {
+    struct opened o = open_store();
+    struct serving s;
+    serving_start(&s, o.s, nullptr);
+    struct buf params = fresh();
+    struct sproto_note n = pr("one", "awaiting", 10);
+    decl_json_write(&sproto_note_decl, &n, decl_json_compact, &params);
+    decl_drop(&sproto_note_decl, &n);
+    struct error err;
+    must(sproto_call(STR("note"), B(params), nullptr, nullptr, alloc_heap(), &err), &err);
+    struct sproto_conversation c = {0};
+    must(sproto_call(STR("conversation"), STR("{\"ID\":\"claude-one\",\"Session\":\"one\"}"),
+                     &sproto_conversation_decl, &c, alloc_heap(), &err),
+         &err);
+    CHECK(c.prs.some && c.prs.value.len == 1);
+    EXPECT_STR_EQ(B(c.prs.value.items[0].title), STR("T"));
+    decl_drop(&sproto_conversation_decl, &c);
+    EXPECT(sproto_call(STR("nonsense"), STR("null"), nullptr, nullptr, alloc_heap(), &err) != status_ok);
+    EXPECT_CONTAINS(error_text(&err), "nonsense");
+    buf_drop(&params);
+    serving_stop(&s);
+    opened_drop(&o);
+}
+
+// Answers go out as the Go's Encoder wrote them, HTML escaped: <, > and & in a string are <,
+// > and &.
+TEST(an_answer_is_html_escaped_on_the_wire) {
+    struct opened o = open_store();
+    struct serving s;
+    serving_start(&s, o.s, nullptr);
+    struct buf path = fresh();
+    sproto_socket_path(&path);
+    struct platform_stream c;
+    struct error err;
+    must(platform_unix_connect(B(path), &c, &err), &err);
+    must(platform_stream_write_all(c, STR("{\"method\":\"no<such>&method\"}\n"), &err), &err);
+    struct buf got = fresh();
+    char b[512];
+    for (;;) {
+        size_t n = 0;
+        enum platform_stream_failure why;
+        must(platform_stream_read_within(c, b, sizeof b, 5000, &n, &why, &err), &err);
+        if (n == 0) break;
+        buf_put(&got, (str){b, n});
+    }
+    platform_stream_close(&c);
+    EXPECT_STR_EQ(B(got), STR("{\"error\":\"no method \\\"no\\u003csuch\\u003e\\u0026method\\\"\"}\n"));
+    buf_drop(&got);
+    buf_drop(&path);
+    serving_stop(&s);
+    opened_drop(&o);
 }

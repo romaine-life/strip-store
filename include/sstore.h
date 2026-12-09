@@ -404,4 +404,94 @@ STATUS enum status sstore_import(struct sstore_store *s, str base, struct error 
 // line holding only an HTML comment (Go's `(?m)^<!--.*-->\n?`), trimmed; appended to out.
 void sstore_ticket_text(str post, struct buf *out);
 
+// ---- the server (server.rs): what answers strip-protocol's calls
+
+// What strip-owner hangs on the server, each the Go Server's field of the same name, called with
+// context. A null one does what the Go's zero Server did: nothing, false, or for rerun,
+// remote_wait and approval the error "no owner to rerun it", "... to wait on it", "... to file
+// it". rerun, remote_wait and approval append what the session hears to said.
+struct sstore_hooks {
+    void *context;
+    void (*changed)(void *context);
+    bool (*listening)(void *context);
+    void (*stop)(void *context);
+    void (*check_hold)(void *context, str session);
+    void (*handed)(void *context, const struct sproto_note *n);
+    void (*hook_came)(void *context, str session);
+    enum status (*rerun)(void *context, const struct sproto_rerun_request *r, struct buf *said, struct error *err);
+    enum status (*remote_wait)(void *context, const struct sproto_remote_wait_request *r, struct buf *said,
+                               struct error *err);
+    enum status (*approval)(void *context, const struct sproto_approval_request *r, struct buf *said,
+                            struct error *err);
+    // Which checks a held post leaves out (a null check for none).
+    struct sproto_hide hide_check;
+    // A Low peer's request refused, and why.
+    void (*refused)(void *context, str method, str why);
+};
+
+struct sstore_server;
+struct sstore_listener;
+
+// A server answering from store, which it borrows; hooks nullptr for none. Freeing it ends every
+// connection still open and waits for their threads.
+void sstore_server_new(struct sstore_store *store, const struct sstore_hooks *hooks, struct sstore_server **out);
+void sstore_server_free(struct sstore_server *sv);
+// Says repo has news; with repo "", anything may have changed, so every wait looks again.
+void sstore_server_bump(struct sstore_server *sv, str repo);
+// The count of bumps so far, which sstore_server_wait_moved waits past (Go's Moved channel), and
+// the wait: whether a bump past moved came within ms.
+uint64_t sstore_server_moved(struct sstore_server *sv);
+bool sstore_server_wait_moved(struct sstore_server *sv, uint64_t moved, uint64_t ms);
+// Where repo's events stand; and waits for the next event on w's repo after its seq, for at most its
+// seconds, giving where they stand then.
+uint64_t sstore_server_mark(struct sstore_server *sv, str repo);
+uint64_t sstore_server_wait(struct sstore_server *sv, const struct sproto_wait_request *w);
+// Answers one request, method with params (JSON, empty for none), appending its answer's JSON to
+// result: the socket's, and calls inside strip-owner.
+STATUS enum status sstore_server_dispatch(struct sstore_server *sv, str method, str params, struct buf *result,
+                                          struct error *err);
+// Holds h's session while the caller runs, until release.
+struct sproto_release sstore_server_hold(struct sstore_server *sv, const struct sproto_hold_request *h);
+// The label of the newest hold on session, "" for none; what holds session's window as it names
+// it, "" for nothing; and what at-claude's held block shows for it (ATC-183). Appended to out.
+void sstore_server_held(struct sstore_server *sv, str session, struct buf *out);
+void sstore_server_waiting(struct sstore_server *sv, str session, struct buf *out);
+void sstore_server_waiting_on(struct sstore_server *sv, str session, struct sproto_clock now, struct buf *out);
+// Answers session's waiting pr-wake hook with text; fails when none waits.
+STATUS enum status sstore_server_wake_hook(struct sstore_server *sv, str session, str text, struct error *err);
+// Answers one request per connection, each on a thread of its own, until the listener closes.
+STATUS enum status sstore_server_serve(struct sstore_server *sv, struct sstore_listener *l, struct error *err);
+// The server as strip-protocol's local, so strip-owner answers its own calls.
+struct sproto_local sstore_server_local(struct sstore_server *sv);
+
+// What a tool's hold on no PR is waiting for, as a sentence; appended to out.
+void sstore_hold_sentence(str label, struct buf *out);
+
+// ---- the socket, its Low label and the owner's lock (sys.rs)
+
+// Takes the socket at sproto_socket_path; a crashed owner leaves its file behind. Only the holder
+// of the owner's lock calls it. Fails "listen unix <path>: <why>".
+STATUS enum status sstore_listen(struct sstore_listener **out, struct error *err);
+// Stops serve: the next accept gives none. From any thread.
+void sstore_listener_close(struct sstore_listener *l);
+// Frees it once nothing serves on it.
+void sstore_listener_free(struct sstore_listener *l);
+// Labels the owner's socket file Low on Windows, so a Claude session's tools can connect.
+STATUS enum status sstore_label_socket(struct error *err);
+// Holds path while this process lives, and says (*held) false if another does.
+STATUS enum status sstore_take_lock(str path, bool *held, struct error *err);
+
+// ---- what a peer below Medium integrity may ask (lowpeer.rs)
+
+// Why the owner refuses a Low peer's request method with params, in err; status_ok when it may
+// make it. A request that doesn't read is left for dispatch to refuse.
+STATUS enum status sstore_low_request(str method, str params, struct error *err);
+// Why a Low peer can't make a request the server has; "" for one it can, or one the server
+// doesn't have.
+str sstore_low_refusal(str method);
+// Whether method is one of the requests a Low peer may make.
+bool sstore_low_method(str method);
+// Go's %q of s, appended to out.
+void sstore_go_quote(str s, struct buf *out);
+
 #endif

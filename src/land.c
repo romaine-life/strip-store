@@ -384,7 +384,7 @@ static void remote_finished(const struct sstore_row *r, struct buf *out) {
         sproto_notice_text(&x, STR("state"), buf_str(&r->note.state));
     } else {
         remote_notice(&x, r, "Remote wait over: ", " is live");
-        struct sproto_rows carried;
+        struct sproto_rows carried = {0};
         sproto_delivery_carried(&r->delivery, &r->note, alloc_heap(), &carried);
         for (size_t i = 0; i < carried.len; i++) {
             sproto_notice_row(&x, buf_str(&carried.items[i].key), buf_str(&carried.items[i].value));
