@@ -23,7 +23,8 @@ is the last tag with it).
   strip-owner answers its own calls in process; `sstore_server_serve` answers a listener's
   connections, each on its own thread. What the server can't do itself (a rerun, a remote wait,
   an approval, a stop) goes to strip-owner through `struct sstore_hooks`.
-- `sstore_listen` and `sstore_label_socket`: the socket, labelled so a Claude session's
+- `sstore_listen` and `sstore_label_socket`: the socket (or `sstore_listener_adopt`, the one a
+  release handed across, ORD-728), labelled so a Claude session's
   Low-integrity tools reach it, but only for what they may ask: a peer below Medium is answered
   only the methods `sstore_low_request` allows, for its own session's records, and anything
   else is refused, saying why.

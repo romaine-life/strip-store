@@ -472,6 +472,13 @@ void sstore_hold_sentence(str label, struct buf *out);
 // Takes the socket at sproto_socket_path; a crashed owner leaves its file behind. Only the holder
 // of the owner's lock calls it. Fails "listen unix <path>: <why>".
 STATUS enum status sstore_listen(struct sstore_listener **out, struct error *err);
+// A listener on socket, a listening socket at sproto_socket_path this process already holds: the
+// one an owner before a release listened on, handed across (strip-owner's save, ORD-728). The
+// path is left as it is, so callers that found the old owner find this one with no gap. It owns
+// socket from now on.
+void sstore_listener_adopt(intptr_t socket, struct sstore_listener **out);
+// The socket l listens on, for the move to hand across (ix/save's save_handle_keep); still l's.
+intptr_t sstore_listener_socket(struct sstore_listener *l);
 // Stops serve: the next accept gives none. From any thread.
 void sstore_listener_close(struct sstore_listener *l);
 // Frees it once nothing serves on it.

@@ -47,6 +47,21 @@ STATUS enum status sstore_listener_accept(struct sstore_listener *l, struct plat
     return status_ok;
 }
 
+void sstore_listener_adopt(intptr_t socket, struct sstore_listener **out) {
+    struct buf path;
+    buf_init(&path, alloc_heap());
+    sproto_socket_path(&path);
+    struct sstore_listener *l = ALLOC(alloc_heap(), struct sstore_listener, 1);
+    *l = (struct sstore_listener){.path = path};
+    atomic_init(&l->closed, false);
+    atomic_init(&l->l.socket, socket);
+    *out = l;
+}
+
+intptr_t sstore_listener_socket(struct sstore_listener *l) {
+    return atomic_load(&l->l.socket);
+}
+
 void sstore_listener_close(struct sstore_listener *l) {
     if (atomic_exchange(&l->closed, true)) return;
     platform_unix_listener_stop(&l->l);
