@@ -147,8 +147,8 @@ TEST(hold_labels_read_as_the_gos_patterns) {
     EXPECT(sentence_is("landing pr #12", "Waiting for pr #12 to land"));
     EXPECT(sentence_is("delivering pr #12", "Waiting for pr #12 to be delivered"));
     EXPECT(sentence_is("wp wait ATT-1 ATT-2 ATT-3", "Waiting for ATT-1, ATT-2 and ATT-3 to close"));
-    EXPECT(sentence_is("pull-request watch ordos/pr#7", "Waiting for pr #7's checks"));
-    EXPECT(sentence_is("pull-request ordos/pr#7", "Waiting on pull-request ordos/pr#7"));
+    EXPECT(sentence_is("pull-request watch ix/pr#7", "Waiting for pr #7's checks"));
+    EXPECT(sentence_is("pull-request ix/pr#7", "Waiting on pull-request ix/pr#7"));
     EXPECT(sentence_is("x a/b#1#2", "Waiting on x a/b#1#2"));
     // A watch on a/b#1#2 is a/b#1's number 2; one on /b#1 has no owner, so names no PR.
     EXPECT(sentence_is("pull-request watch a/b#1#2", "Waiting for b#1 #2's checks"));

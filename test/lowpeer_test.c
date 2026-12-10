@@ -57,7 +57,7 @@ static const char *const carriers[] = {"note", "land", "own", "give", "rerun", "
 TEST(low_requests) {
     struct buf good =
         note_params("forgejo.romaine.life", "romaine-life/agent-tools", 7, "0123456789abcdef0123456789abcdef01234567", "");
-    struct buf commit = note_params("forgejo.romaine.life", "ordos/fzt-frontend", 0, "", "abcdef0");
+    struct buf commit = note_params("forgejo.romaine.life", "ix/fzt-frontend", 0, "", "abcdef0");
     for (size_t i = 0; i < sizeof carriers / sizeof carriers[0]; i++) {
         struct buf p = carrying(carriers[i], i == 1 ? B(commit) : B(good));
         EXPECT(taken(carriers[i], B(p)));
@@ -97,7 +97,7 @@ TEST(low_requests) {
         note_params("forgejo.romaine.life", "../r", 7, "", ""),
         note_params("evil.example/x?", "romaine-life/agent-tools", 7, "", ""),
         note_params("forgejo.romaine.life", "romaine-life/agent-tools", 7, "--upload-pack=calc", ""),
-        note_params("forgejo.romaine.life", "ordos/fzt-frontend", 0, "", "-o"),
+        note_params("forgejo.romaine.life", "ix/fzt-frontend", 0, "", "-o"),
         note_params("forgejo.romaine.life", "romaine-life/agent-tools", -1, "", ""),
     };
     for (size_t b = 0; b < sizeof bad / sizeof bad[0]; b++) {
