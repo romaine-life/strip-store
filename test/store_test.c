@@ -378,6 +378,42 @@ TEST(an_answer_is_html_escaped_on_the_wire) {
     opened_drop(&o);
 }
 
+// A listener a release handed across (strip-owner's save, ORD-728): adopted, it answers on the
+// owner's socket as one sstore_listen made does, and the socket file it found is left as it was.
+TEST(an_adopted_listener_answers_on_the_owners_socket) {
+    struct opened o = open_store();
+    struct serving s = {.base = serving_state()};
+    struct buf path = fresh();
+    sproto_socket_path(&path);
+    struct error err;
+    struct platform_unix_listener raw;
+    must(platform_unix_listen(B(path), &raw, &err), &err);
+    intptr_t socket = atomic_load(&raw.socket);
+    sstore_listener_adopt(socket, &s.l);
+    EXPECT_EQ(sstore_listener_socket(s.l), socket);
+    EXPECT(platform_file_exists(B(path)));
+    sstore_server_new(o.s, nullptr, &s.sv);
+    must(platform_thread_start(serving_run, &s, 0, "serve", &s.thread, &err), &err);
+    struct platform_stream c;
+    must(platform_unix_connect(B(path), &c, &err), &err);
+    must(platform_stream_write_all(c, STR("{\"method\":\"nonsense\"}\n"), &err), &err);
+    struct buf got = fresh();
+    char b[512];
+    for (;;) {
+        size_t n = 0;
+        enum platform_stream_failure why;
+        must(platform_stream_read_within(c, b, sizeof b, 5000, &n, &why, &err), &err);
+        if (n == 0) break;
+        buf_put(&got, (str){b, n});
+    }
+    platform_stream_close(&c);
+    EXPECT_CONTAINS(B(got), "no method");
+    buf_drop(&got);
+    buf_drop(&path);
+    serving_stop(&s);
+    opened_drop(&o);
+}
+
 // A save over the wire carries the state as Go's []byte, base64, as conversation answers it: the
 // store keeps the bytes, and a state that isn't base64 is refused with Go's words.
 TEST(a_saved_state_reads_back_as_it_was_sent) {
