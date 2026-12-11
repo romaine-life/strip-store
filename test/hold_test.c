@@ -61,9 +61,9 @@ static bool sv_waiting_is(struct sstore_server *sv, const char *session, const c
     return is(out, want);
 }
 
-// ATC-183: what at-claude's held block shows is one PR as its post, one tool's hold as a sentence,
-// and more than one thing as a table of each; a PR with something to fix is none, and @claude-hold
-// stays as it was.
+// ATC-183: what claude-harness's held block shows is one PR as its post, one tool's hold as a
+// sentence, and more than one thing as a table of each; a PR with something to fix is none, and
+// @claude-hold stays as it was.
 TEST(waiting_on_shows_one_thing_or_a_table_of_each) {
     struct opened o = open_store();
     struct sstore_server *sv;

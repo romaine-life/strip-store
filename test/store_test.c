@@ -269,7 +269,7 @@ TEST(import_keeps_a_null_cleared_null) {
     opened_drop(&o);
 }
 
-// A release record goes on a work package without at-claude's layout marks (the Go's
+// A release record goes on a work package without claude-harness's layout marks (the Go's
 // `(?m)^<!--.*-->\n?`), trimmed.
 TEST(a_ticket_text_drops_the_layout_marks) {
     struct buf out = fresh();

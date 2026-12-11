@@ -85,7 +85,8 @@ TEST(low_requests) {
         EXPECT(taken(allowed[i].method, str_from(allowed[i].params)));
     }
     EXPECT(refused_saying("stop", "null", "can't stop strip-owner"));
-    EXPECT(refused_saying("account", "{\"provider\":\"claude\",\"observed\":0,\"reading\":null}", "at-claude's host"));
+    EXPECT(refused_saying("account", "{\"provider\":\"claude\",\"observed\":0,\"reading\":null}",
+                          "claude-harness's host"));
     EXPECT(refused_saying("landing", "null", "no tool a session runs"));
     EXPECT(refused_saying("account-reading", "\"claude\"", "side panel"));
     EXPECT(refused_saying("new-one", "null", "isn't one of the requests"));

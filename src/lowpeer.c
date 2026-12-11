@@ -20,7 +20,7 @@ str sstore_low_refusal(str method) {
         return STR("a session can't stop strip-owner, since nothing it runs can start it again");
     }
     if (str_eq(method, STR("account"))) {
-        return STR("the account's limits come from at-claude's host, as each turn ends, not from a session");
+        return STR("the account's limits come from claude-harness's host, as each turn ends, not from a session");
     }
     if (str_eq(method, STR("landing"))) return STR("no tool a session runs asks it");
     if (str_eq(method, STR("account-reading"))) {
