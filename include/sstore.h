@@ -400,7 +400,7 @@ bool sstore_hold_line(struct sstore_store *s, str key, bool remote, struct buf *
 // folders.
 STATUS enum status sstore_import(struct sstore_store *s, str base, struct error *err);
 
-// A release record as it goes on a work package: the post without at-claude's layout marks, a
+// A release record as it goes on a work package: the post without claude-harness's layout marks, a
 // line holding only an HTML comment (Go's `(?m)^<!--.*-->\n?`), trimmed; appended to out.
 void sstore_ticket_text(str post, struct buf *out);
 
@@ -453,7 +453,7 @@ STATUS enum status sstore_server_dispatch(struct sstore_server *sv, str method, 
 // Holds h's session while the caller runs, until release.
 struct sproto_release sstore_server_hold(struct sstore_server *sv, const struct sproto_hold_request *h);
 // The label of the newest hold on session, "" for none; what holds session's window as it names
-// it, "" for nothing; and what at-claude's held block shows for it (ATC-183). Appended to out.
+// it, "" for nothing; and what claude-harness's held block shows for it (ATC-183). Appended to out.
 void sstore_server_held(struct sstore_server *sv, str session, struct buf *out);
 void sstore_server_waiting(struct sstore_server *sv, str session, struct buf *out);
 void sstore_server_waiting_on(struct sstore_server *sv, str session, struct sproto_clock now, struct buf *out);

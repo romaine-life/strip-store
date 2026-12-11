@@ -936,7 +936,7 @@ void sstore_ticket_text(str post, struct buf *out) {
         buf_put(&kept, str_slice(rest, 0, take));
         rest = str_slice(rest, take, rest.len);
     }
-    // Rust's str::trim, which ASCII white space covers in what at-claude posts.
+    // Rust's str::trim, which ASCII white space covers in what claude-harness posts.
     str t = buf_str(&kept);
     size_t start = 0;
     size_t stop = t.len;
