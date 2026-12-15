@@ -90,9 +90,7 @@ STATUS [[maybe_unused]] static enum status serving_no_owner(uint64_t within_ms, 
     buf_drop(&dir);
     sproto_set_settings(&(struct sproto_settings){
         .await_owner = serving_no_owner,
-        .await_by_host = serving_no_owner,
         .restart_within_ms = 1000,
-        .own_level = platform_own_integrity,
     });
     return base;
 }

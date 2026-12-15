@@ -23,11 +23,8 @@ is the last tag with it).
   strip-owner answers its own calls in process; `sstore_server_serve` answers a listener's
   connections, each on its own thread. What the server can't do itself (a rerun, a remote wait,
   an approval, a stop) goes to strip-owner through `struct sstore_hooks`.
-- `sstore_listen` and `sstore_label_socket`: the socket (or `sstore_listener_adopt`, the one a
-  release handed across, ORD-728), labelled so a Claude session's
-  Low-integrity tools reach it, but only for what they may ask: a peer below Medium is answered
-  only the methods `sstore_low_request` allows, for its own session's records, and anything
-  else is refused, saying why.
+- `sstore_listen`: the socket (or `sstore_listener_adopt`, the one a release handed across,
+  ORD-728).
 - `sstore_take_lock`: one strip-owner per state folder.
 
 Only strip-owner and claude-pane (which starts the server beside itself) use it; every other
@@ -48,7 +45,7 @@ all named in `uses`.
 | `include/sstore.h` | the interface |
 | `src/*.c` | the component, compiled as one unit; `src/internal.h` is what its files share |
 | `src/store.c`, `src/land.c`, `src/import.c` | the records, the landing and the import |
-| `src/server.c`, `src/sys.c`, `src/lowpeer.c` | the server, the socket and lock, and what a Low peer may ask |
+| `src/server.c`, `src/sys.c` | the server, and the socket and lock |
 | `test/*.c` | the Rust's tests, ported; each a program |
 | `uses` | the components it builds against |
 | `prefix` | `sstore_`, which every non-static name carries |
@@ -67,7 +64,3 @@ NULLs the store's columns refuse, in the Go driver's words; a saved state whose 
 share one database ([RLSS-1](https://openproject.home.romaine.life/wp/RLSS-1)): recording a
 PR's state drops, in memory, the commit its problem was found on, until the store is next
 opened.
-
-The test that runs a copy of itself at Low integrity waits on a platform call that starts a
-process at Low ([ORD-349](https://openproject.home.romaine.life/wp/ORD-349)); until then the
-integrity tests check a Medium peer and an unreadable one.

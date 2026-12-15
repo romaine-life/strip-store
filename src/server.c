@@ -1115,7 +1115,6 @@ static void sv_answer_hold(struct sstore_server *sv, struct platform_stream conn
 struct sv_conn {
     struct sstore_server *sv;
     struct platform_stream stream;
-    uint32_t level;
 };
 
 // Answers conn's one request.
@@ -1127,11 +1126,7 @@ static void sv_answer(void *arg) {
         str method = buf_str(&req.method);
         str params = req.params.some ? buf_str(&req.params.value) : STR("");
         struct error e;
-        if (c->level < PLATFORM_INTEGRITY_MEDIUM && sstore_low_request(method, params, &e) != status_ok) {
-            if (sv->hooks.refused != nullptr) sv->hooks.refused(sv->hooks.context, method, error_text(&e));
-            struct error ignored;
-            (void)sv_respond(c->stream, false, error_text(&e), 0, &ignored);
-        } else if (str_eq(method, STR("hold"))) {
+        if (str_eq(method, STR("hold"))) {
             sv_answer_hold(sv, c->stream, params);
         } else if (str_eq(method, STR("wake"))) {
             sv_answer_wake(sv, c->stream, params);
@@ -1167,7 +1162,7 @@ STATUS enum status sstore_server_serve(struct sstore_server *sv, struct sstore_l
         if (sstore_listener_accept(l, &conn, &none, err) != status_ok) return status_failed;
         if (none) return status_ok;
         struct sv_conn *c = ALLOC(alloc_heap(), struct sv_conn, 1);
-        *c = (struct sv_conn){.sv = sv, .stream = conn, .level = platform_unix_peer_integrity(conn)};
+        *c = (struct sv_conn){.sv = sv, .stream = conn};
         platform_mutex_lock(&sv->mu);
         *DECL_PUSH(sv->streams, alloc_heap()) = conn;
         sv->conns++;

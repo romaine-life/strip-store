@@ -425,8 +425,6 @@ struct sstore_hooks {
                             struct error *err);
     // Which checks a held post leaves out (a null check for none).
     struct sproto_hide hide_check;
-    // A Low peer's request refused, and why.
-    void (*refused)(void *context, str method, str why);
 };
 
 struct sstore_server;
@@ -467,7 +465,7 @@ struct sproto_local sstore_server_local(struct sstore_server *sv);
 // What a tool's hold on no PR is waiting for, as a sentence; appended to out.
 void sstore_hold_sentence(str label, struct buf *out);
 
-// ---- the socket, its Low label and the owner's lock (sys.rs)
+// ---- the socket and the owner's lock (sys.rs)
 
 // Takes the socket at sproto_socket_path; a crashed owner leaves its file behind. Only the holder
 // of the owner's lock calls it. Fails "listen unix <path>: <why>".
@@ -483,21 +481,8 @@ intptr_t sstore_listener_socket(struct sstore_listener *l);
 void sstore_listener_close(struct sstore_listener *l);
 // Frees it once nothing serves on it.
 void sstore_listener_free(struct sstore_listener *l);
-// Labels the owner's socket file Low on Windows, so a Claude session's tools can connect.
-STATUS enum status sstore_label_socket(struct error *err);
 // Holds path while this process lives, and says (*held) false if another does.
 STATUS enum status sstore_take_lock(str path, bool *held, struct error *err);
-
-// ---- what a peer below Medium integrity may ask (lowpeer.rs)
-
-// Why the owner refuses a Low peer's request method with params, in err; status_ok when it may
-// make it. A request that doesn't read is left for dispatch to refuse.
-STATUS enum status sstore_low_request(str method, str params, struct error *err);
-// Why a Low peer can't make a request the server has; "" for one it can, or one the server
-// doesn't have.
-str sstore_low_refusal(str method);
-// Whether method is one of the requests a Low peer may make.
-bool sstore_low_method(str method);
 // Go's %q of s, appended to out.
 void sstore_go_quote(str s, struct buf *out);
 

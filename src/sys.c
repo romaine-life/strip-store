@@ -1,5 +1,4 @@
-// The socket, its Low label and the owner's lock: the Go's listen.go, integrity_windows.go and
-// lock_*.go, as sys.rs carried them. A peer's level is platform's (platform_unix_peer_integrity).
+// The socket and the owner's lock: the Go's listen.go and lock_*.go, as sys.rs carried them.
 #include "internal.h"
 #include <stdatomic.h>
 
@@ -72,15 +71,6 @@ void sstore_listener_free(struct sstore_listener *l) {
     platform_unix_listener_close(&l->l);
     buf_drop(&l->path);
     ALLOC_DROP(alloc_heap(), l, 1);
-}
-
-STATUS enum status sstore_label_socket(struct error *err) {
-    struct buf path;
-    buf_init(&path, alloc_heap());
-    sproto_socket_path(&path);
-    enum status st = platform_file_label_low(buf_str(&path), err);
-    buf_drop(&path);
-    return st;
 }
 
 // The lock file, held while this process lives.
