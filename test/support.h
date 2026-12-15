@@ -5,7 +5,7 @@
 
 #include "../src/internal.h"
 
-#include <ammon_test.h>
+#include <test_harness.h>
 #include <stdio.h>
 
 #define B(b) buf_str(&(b))

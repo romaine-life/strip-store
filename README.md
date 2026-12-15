@@ -52,9 +52,8 @@ all named in `uses`.
 
 ## Building and testing
 
-With [Ammon](https://forgejo.romaine.life/romaine-life/ammon) and its pinned toolchain, and
-checkouts of its uses beside this one: `ammon .` builds it and runs `test/` under the
-sanitizers. The tests use temporary state folders and sockets of their own; nothing reaches
+In an ix/ix checkout (its ix.md, §8.1), `bootstrap test ix/strip-store=<this checkout>` builds it and
+runs `test/` under the sanitizers. The tests use temporary state folders and sockets of their own; nothing reaches
 the live store or socket. Every wait in them is bounded, so a server that never answers fails
 the test rather than hanging it.
 
