@@ -282,10 +282,6 @@ str sstore_path_base(str p);
 // "unexpected end of JSON input", null leaves the zero value, anything else reads as decl reads.
 STATUS enum status sstore_unmarshal(const struct decl_type *type, str params, void *value, struct error *err);
 
-// The listener's next connection into *out; *none once it is closed (sys.c).
-STATUS enum status sstore_listener_accept(struct sstore_listener *l, struct platform_stream *out, bool *none,
-                                          struct error *err);
-
 // Whether s and the zero-terminated literal are the same.
 bool sstore_is(str s, const char *literal);
 

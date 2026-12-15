@@ -325,10 +325,9 @@ TEST(wait_wakes_on_news_and_not_on_another_repo) {
     opened_drop(&o);
 }
 
-TEST(call_reaches_the_owner_over_its_socket) {
+TEST(a_call_reaches_the_owner) {
     struct opened o = open_store();
-    struct serving s;
-    serving_start(&s, o.s, nullptr);
+    struct sstore_server *sv = serving_start(o.s, nullptr);
     struct buf params = fresh();
     struct sproto_note n = pr("one", "awaiting", 10);
     decl_json_write(&sproto_note_decl, &n, decl_json_compact, &params);
@@ -345,76 +344,33 @@ TEST(call_reaches_the_owner_over_its_socket) {
     EXPECT(sproto_call(STR("nonsense"), STR("null"), nullptr, nullptr, alloc_heap(), &err) != status_ok);
     EXPECT_CONTAINS(error_text(&err), "nonsense");
     buf_drop(&params);
-    serving_stop(&s);
+    serving_stop(sv);
     opened_drop(&o);
 }
 
-// Answers go out as the Go's Encoder wrote them, HTML escaped: <, > and & in a string are <,
-// > and &.
-TEST(an_answer_is_html_escaped_on_the_wire) {
+// A wait on an ended server returns where its repo stands, as one whose owner goes does.
+TEST(a_wait_returns_when_the_server_ends) {
     struct opened o = open_store();
-    struct serving s;
-    serving_start(&s, o.s, nullptr);
-    struct buf path = fresh();
-    sproto_socket_path(&path);
-    struct platform_stream c;
+    struct sstore_server *sv;
+    sstore_server_new(o.s, nullptr, &sv);
+    struct waiter w = {
+        .sv = sv, .mark = sstore_server_mark(sv, STR("o/r")), .got = platform_queue_new(alloc_heap(), sizeof(uint64_t))};
+    struct platform_thread *t;
     struct error err;
-    must(platform_unix_connect(B(path), &c, &err), &err);
-    must(platform_stream_write_all(c, STR("{\"method\":\"no<such>&method\"}\n"), &err), &err);
-    struct buf got = fresh();
-    char b[512];
-    for (;;) {
-        size_t n = 0;
-        enum platform_stream_failure why;
-        must(platform_stream_read_within(c, b, sizeof b, 5000, &n, &why, &err), &err);
-        if (n == 0) break;
-        buf_put(&got, (str){b, n});
-    }
-    platform_stream_close(&c);
-    EXPECT_STR_EQ(B(got), STR("{\"error\":\"no method \\\"no\\u003csuch\\u003e\\u0026method\\\"\"}\n"));
-    buf_drop(&got);
-    buf_drop(&path);
-    serving_stop(&s);
+    must(platform_thread_start(wait_run, &w, 0, "wait", &t, &err), &err);
+    uint64_t got = 0;
+    EXPECT(platform_queue_recv_ms(w.got, &got, 50) == platform_recv_timeout);
+    sstore_server_end(sv);
+    CHECK(platform_queue_recv_ms(w.got, &got, 5000) == platform_recv_got);
+    EXPECT_EQ(got, w.mark);
+    platform_thread_join(t);
+    EXPECT_EQ(wait_for(sv, w.mark, 30), w.mark);
+    platform_queue_unref(w.got);
+    sstore_server_free(sv);
     opened_drop(&o);
 }
 
-// A listener a release handed across (strip-owner's save, ORD-728): adopted, it answers on the
-// owner's socket as one sstore_listen made does, and the socket file it found is left as it was.
-TEST(an_adopted_listener_answers_on_the_owners_socket) {
-    struct opened o = open_store();
-    struct serving s = {.base = serving_state()};
-    struct buf path = fresh();
-    sproto_socket_path(&path);
-    struct error err;
-    struct platform_unix_listener raw;
-    must(platform_unix_listen(B(path), &raw, &err), &err);
-    intptr_t socket = atomic_load(&raw.socket);
-    sstore_listener_adopt(socket, &s.l);
-    EXPECT_EQ(sstore_listener_socket(s.l), socket);
-    EXPECT(platform_file_exists(B(path)));
-    sstore_server_new(o.s, nullptr, &s.sv);
-    must(platform_thread_start(serving_run, &s, 0, "serve", &s.thread, &err), &err);
-    struct platform_stream c;
-    must(platform_unix_connect(B(path), &c, &err), &err);
-    must(platform_stream_write_all(c, STR("{\"method\":\"nonsense\"}\n"), &err), &err);
-    struct buf got = fresh();
-    char b[512];
-    for (;;) {
-        size_t n = 0;
-        enum platform_stream_failure why;
-        must(platform_stream_read_within(c, b, sizeof b, 5000, &n, &why, &err), &err);
-        if (n == 0) break;
-        buf_put(&got, (str){b, n});
-    }
-    platform_stream_close(&c);
-    EXPECT_CONTAINS(B(got), "no method");
-    buf_drop(&got);
-    buf_drop(&path);
-    serving_stop(&s);
-    opened_drop(&o);
-}
-
-// A save over the wire carries the state as Go's []byte, base64, as conversation answers it: the
+// A save carries the state as Go's []byte, base64, as conversation answers it: the
 // store keeps the bytes, and a state that isn't base64 is refused with Go's words.
 TEST(a_saved_state_reads_back_as_it_was_sent) {
     struct opened o = open_store();

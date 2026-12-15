@@ -1,5 +1,5 @@
-// wakehook_test.go, as the Rust carried it over (tests/wakehook_test.rs): the server on a socket of
-// its own, and pr-wake hooks calling it. Every wait is bounded, so a wake that never comes fails
+// wakehook_test.go, as the Rust carried it over (tests/wakehook_test.rs): the server answering
+// this process, and pr-wake hooks calling it. Every wait is bounded, so a wake that never comes fails
 // rather than hangs.
 #include "serving.h"
 
@@ -68,17 +68,16 @@ TEST(a_wake_goes_to_the_sessions_newest_hook) {
     struct opened o = open_store();
     struct platform_queue *came = platform_queue_new(alloc_heap(), sizeof(struct buf));
     struct sstore_hooks hooks = {.context = came, .hook_came = hook_came};
-    struct serving s;
-    serving_start(&s, o.s, &hooks);
-    EXPECT(wake_refused(s.sv, "one", "CI failed"));
+    struct sstore_server *sv = serving_start(o.s, &hooks);
+    EXPECT(wake_refused(sv, "one", "CI failed"));
     struct hook *older = wait_hook(came, "one");
     struct hook *newer = wait_hook(came, "one");
     EXPECT(heard(older, ""));
     struct error err;
-    must(sstore_server_wake_hook(s.sv, STR("one"), STR("CI failed"), &err), &err);
+    must(sstore_server_wake_hook(sv, STR("one"), STR("CI failed"), &err), &err);
     EXPECT(heard(newer, "CI failed"));
-    EXPECT(wake_refused(s.sv, "one", "again"));
-    serving_stop(&s);
+    EXPECT(wake_refused(sv, "one", "again"));
+    serving_stop(sv);
     platform_queue_unref(came);
     opened_drop(&o);
 }

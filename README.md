@@ -3,7 +3,7 @@
 strip-owner's side of the strip's data: the SQLite store of which conversation holds which
 pull request and how each lands and is delivered, its work packages, approvals, runs and
 timings, and the server that answers [strip-protocol](https://forgejo.romaine.life/ix/strip-protocol)'s
-`sproto_call` over strip-owner's socket.
+`sproto_call` in ix's one process.
 
 In C (ported from Rust in [ORD-326](https://openproject.home.romaine.life/wp/ORD-326), part of
 ORD-129), the world component `ix/strip-store`, prefix `sstore_`, its API in
@@ -18,23 +18,18 @@ is the last tag with it).
   and the import are the rest of the `sstore_` calls on a `struct sstore_store`.
 - `sstore_server_new` and `struct sstore_server`: answers each request
   (`sstore_server_dispatch`), holds (`sstore_server_hold`, the held block of
-  `sstore_server_waiting_on`), waits (`sstore_server_wait`) and pr-wake hooks
-  (`sstore_server_wake_hook`). `sstore_server_local` is strip-protocol's `sproto_local`, so
-  strip-owner answers its own calls in process; `sstore_server_serve` answers a listener's
-  connections, each on its own thread. What the server can't do itself (a rerun, a remote wait,
-  an approval, a stop) goes to strip-owner through `struct sstore_hooks`.
-- `sstore_listen`: the socket (or `sstore_listener_adopt`, the one a release handed across,
-  ORD-728).
-- `sstore_take_lock`: one strip-owner per state folder.
+  `sstore_server_waiting_on`), waits (`sstore_server_wait`) and pr-wake hooks (`sstore_server_wake`,
+  answered by `sstore_server_wake_hook`). `sstore_server_local` is strip-protocol's `sproto_local`,
+  which strip-owner registers, so the process's calls are answered here; `sstore_server_end` has the
+  waits return before the server goes. What the server can't do itself (a rerun, a remote wait, an
+  approval, a stop) goes to strip-owner through `struct sstore_hooks`.
 
-Only strip-owner and claude-pane (which starts the server beside itself) use it; every other
-program needs only strip-protocol. The socket's methods and JSON are the Rust's and the Go's,
-byte for byte: answers go out HTML-escaped, as Go's Encoder wrote them.
+Only strip-owner uses it, and strip's tests; every other program needs only strip-protocol. The
+methods and their JSON are the Rust's and the Go's.
 
 It sits on [ix/base](https://forgejo.romaine.life/ix/base),
 [ix/decl](https://forgejo.romaine.life/ix/decl), strip-protocol,
-[ix/platform](https://forgejo.romaine.life/ix/platform) (the socket, the lock, threads and the
-clock), sqlite.org's own amalgamation, the world's one SQLite, and
+[ix/platform](https://forgejo.romaine.life/ix/platform) (files, locks and the clock), sqlite.org's own amalgamation, the world's one SQLite, and
 [ix/sqlite-world](https://forgejo.romaine.life/ix/sqlite-world), which gives SQLite ix/base's heap,
 all named in `uses`.
 
@@ -45,7 +40,7 @@ all named in `uses`.
 | `include/sstore.h` | the interface |
 | `src/*.c` | the component, compiled as one unit; `src/internal.h` is what its files share |
 | `src/store.c`, `src/land.c`, `src/import.c` | the records, the landing and the import |
-| `src/server.c`, `src/sys.c` | the server, and the socket and lock |
+| `src/server.c` | the server |
 | `test/*.c` | the Rust's tests, ported; each a program |
 | `uses` | the components it builds against |
 | `prefix` | `sstore_`, which every non-static name carries |
@@ -53,8 +48,8 @@ all named in `uses`.
 ## Building and testing
 
 In an ix/ix checkout (its ix.md, §8.1), `bootstrap test ix/strip-store=<this checkout>` builds it and
-runs `test/` under the sanitizers. The tests use temporary state folders and sockets of their own; nothing reaches
-the live store or socket. Every wait in them is bounded, so a server that never answers fails
+runs `test/` under the sanitizers. The tests use temporary folders of their own; nothing reaches
+the live store. Every wait in them is bounded, so a server that never answers fails
 the test rather than hanging it.
 
 Two Go behaviours are kept: a save with no state and an account reading with none are SQL

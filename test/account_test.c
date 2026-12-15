@@ -67,16 +67,15 @@ static void stopped(void *context) {
     *(int *)context += 1;
 }
 
-// A call over the socket stops the owner, once.
+// A call stops the owner, once.
 TEST(a_call_stops_the_owner) {
     struct opened o = open_store();
     int stops = 0;
     struct sstore_hooks hooks = {.context = &stops, .stop = stopped};
-    struct serving s;
-    serving_start(&s, o.s, &hooks);
+    struct sstore_server *sv = serving_start(o.s, &hooks);
     struct error err;
     must(sproto_call(STR("stop"), STR("null"), nullptr, nullptr, alloc_heap(), &err), &err);
     EXPECT_EQ(stops, 1);
-    serving_stop(&s);
+    serving_stop(sv);
     opened_drop(&o);
 }

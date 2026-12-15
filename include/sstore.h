@@ -428,12 +428,13 @@ struct sstore_hooks {
 };
 
 struct sstore_server;
-struct sstore_listener;
 
-// A server answering from store, which it borrows; hooks nullptr for none. Freeing it ends every
-// connection still open and waits for their threads.
+// A server answering from store, which it borrows; hooks nullptr for none. It is freed once nothing
+// is inside it, with every hold and wake on it let go, which sproto_use_local(nullptr) waits for.
 void sstore_server_new(struct sstore_store *store, const struct sstore_hooks *hooks, struct sstore_server **out);
 void sstore_server_free(struct sstore_server *sv);
+// Has every wait on it return now, and each after it at once: it is about to go.
+void sstore_server_end(struct sstore_server *sv);
 // Says repo has news; with repo "", anything may have changed, so every wait looks again.
 void sstore_server_bump(struct sstore_server *sv, str repo);
 // The count of bumps so far, which sstore_server_wait_moved waits past (Go's Moved channel), and
@@ -445,7 +446,7 @@ bool sstore_server_wait_moved(struct sstore_server *sv, uint64_t moved, uint64_t
 uint64_t sstore_server_mark(struct sstore_server *sv, str repo);
 uint64_t sstore_server_wait(struct sstore_server *sv, const struct sproto_wait_request *w);
 // Answers one request, method with params (JSON, empty for none), appending its answer's JSON to
-// result: the socket's, and calls inside strip-owner.
+// result. From any thread, many at once.
 STATUS enum status sstore_server_dispatch(struct sstore_server *sv, str method, str params, struct buf *result,
                                           struct error *err);
 // Holds h's session while the caller runs, until release.
@@ -455,34 +456,17 @@ struct sproto_release sstore_server_hold(struct sstore_server *sv, const struct 
 void sstore_server_held(struct sstore_server *sv, str session, struct buf *out);
 void sstore_server_waiting(struct sstore_server *sv, str session, struct buf *out);
 void sstore_server_waiting_on(struct sstore_server *sv, str session, struct sproto_clock now, struct buf *out);
+// Tells to of session's next wake, until release; a newer one takes over from it, which is then told
+// "". to.told is called under the server's lock.
+struct sproto_release sstore_server_wake(struct sstore_server *sv, str session, const struct sproto_wake_to *to);
 // Answers session's waiting pr-wake hook with text; fails when none waits.
 STATUS enum status sstore_server_wake_hook(struct sstore_server *sv, str session, str text, struct error *err);
-// Answers one request per connection, each on a thread of its own, until the listener closes.
-STATUS enum status sstore_server_serve(struct sstore_server *sv, struct sstore_listener *l, struct error *err);
-// The server as strip-protocol's local, so strip-owner answers its own calls.
+// The server as what answers its process's calls (sproto_use_local).
 struct sproto_local sstore_server_local(struct sstore_server *sv);
 
 // What a tool's hold on no PR is waiting for, as a sentence; appended to out.
 void sstore_hold_sentence(str label, struct buf *out);
 
-// ---- the socket and the owner's lock (sys.rs)
-
-// Takes the socket at sproto_socket_path; a crashed owner leaves its file behind. Only the holder
-// of the owner's lock calls it. Fails "listen unix <path>: <why>".
-STATUS enum status sstore_listen(struct sstore_listener **out, struct error *err);
-// A listener on socket, a listening socket at sproto_socket_path this process already holds: the
-// one an owner before a release listened on, handed across (strip-owner's save, ORD-728). The
-// path is left as it is, so callers that found the old owner find this one with no gap. It owns
-// socket from now on.
-void sstore_listener_adopt(intptr_t socket, struct sstore_listener **out);
-// The socket l listens on, for the move to hand across (ix/save's save_handle_keep); still l's.
-intptr_t sstore_listener_socket(struct sstore_listener *l);
-// Stops serve: the next accept gives none. From any thread.
-void sstore_listener_close(struct sstore_listener *l);
-// Frees it once nothing serves on it.
-void sstore_listener_free(struct sstore_listener *l);
-// Holds path while this process lives, and says (*held) false if another does.
-STATUS enum status sstore_take_lock(str path, bool *held, struct error *err);
 // Go's %q of s, appended to out.
 void sstore_go_quote(str s, struct buf *out);
 

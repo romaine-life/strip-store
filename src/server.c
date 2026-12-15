@@ -1,7 +1,6 @@
 // The server that answers strip-protocol's call: the Go's server.go, hold.go, holdpost.go and
 // wakehook.go, as server.rs carried them.
 #include "internal.h"
-#include <stdatomic.h>
 
 // ---- the server's state
 
@@ -18,19 +17,12 @@ struct sv_hold {
     struct buf label;
 };
 
-// A pr-wake hook waiting on its connection for the session's next wake: answered once, by a wake,
-// a newer hook, or its connection ending.
-struct sv_hook {
-    struct platform_stream stream;
-    struct platform_mutex mu;
-    struct platform_cond done;
-    bool answered;
-    _Atomic size_t refs;
-};
-
+// A pr-wake hook waiting for the session's next wake, by its id, which only grows: told once, by a
+// wake or a newer hook, or let go.
 struct sv_wake {
     struct buf key;
-    struct sv_hook *hook;
+    uint64_t id;
+    struct sproto_wake_to to;
 };
 
 struct sstore_server {
@@ -38,7 +30,6 @@ struct sstore_server {
     struct sstore_hooks hooks;
     struct platform_mutex mu;
     struct platform_cond bumped;
-    struct platform_cond quiet; // a connection's thread ended
     struct {
         struct allocator *a;
         struct sv_seq *items;
@@ -52,7 +43,7 @@ struct sstore_server {
         size_t len;
         size_t cap;
     } holds;
-    uint64_t hold_seq;
+    uint64_t last_id; // the newest hold's or wake's
     struct {
         struct allocator *a;
         struct sv_wake *items;
@@ -60,15 +51,7 @@ struct sstore_server {
         size_t cap;
     } wakes;
     uint64_t moved;
-    // The connections being answered, which freeing the server ends.
-    struct {
-        struct allocator *a;
-        struct platform_stream *items;
-        size_t len;
-        size_t cap;
-    } streams;
-    size_t conns;
-    bool closing;
+    bool ended; // no wait waits any more
 };
 
 void sstore_server_new(struct sstore_store *store, const struct sstore_hooks *hooks, struct sstore_server **out) {
@@ -77,34 +60,11 @@ void sstore_server_new(struct sstore_store *store, const struct sstore_hooks *ho
     if (hooks != nullptr) sv->hooks = *hooks;
     platform_mutex_init(&sv->mu);
     platform_cond_init(&sv->bumped);
-    platform_cond_init(&sv->quiet);
     *out = sv;
-}
-
-static struct sv_hook *sv_hook_ref(struct sv_hook *h) {
-    atomic_fetch_add(&h->refs, 1);
-    return h;
-}
-
-static void sv_hook_unref(struct sv_hook *h) {
-    if (atomic_fetch_sub(&h->refs, 1) != 1) return;
-    platform_cond_finish(&h->done);
-    platform_mutex_finish(&h->mu);
-    ALLOC_DROP(alloc_heap(), h, 1);
 }
 
 void sstore_server_free(struct sstore_server *sv) {
     if (sv == nullptr) return;
-    platform_mutex_lock(&sv->mu);
-    sv->closing = true;
-    for (size_t i = 0; i < sv->streams.len; i++) {
-        platform_stream_shutdown(sv->streams.items[i]);
-    }
-    platform_cond_broadcast(&sv->bumped);
-    while (sv->conns > 0) {
-        platform_cond_wait(&sv->quiet, &sv->mu);
-    }
-    platform_mutex_unlock(&sv->mu);
     for (size_t i = 0; i < sv->seqs.len; i++) {
         buf_drop(&sv->seqs.items[i].key);
     }
@@ -114,74 +74,16 @@ void sstore_server_free(struct sstore_server *sv) {
     }
     for (size_t i = 0; i < sv->wakes.len; i++) {
         buf_drop(&sv->wakes.items[i].key);
-        sv_hook_unref(sv->wakes.items[i].hook);
     }
     if (sv->seqs.items != nullptr) ALLOC_DROP(sv->seqs.a, sv->seqs.items, sv->seqs.cap);
     if (sv->holds.items != nullptr) ALLOC_DROP(sv->holds.a, sv->holds.items, sv->holds.cap);
     if (sv->wakes.items != nullptr) ALLOC_DROP(sv->wakes.a, sv->wakes.items, sv->wakes.cap);
-    if (sv->streams.items != nullptr) ALLOC_DROP(sv->streams.a, sv->streams.items, sv->streams.cap);
-    platform_cond_finish(&sv->quiet);
     platform_cond_finish(&sv->bumped);
     platform_mutex_finish(&sv->mu);
     ALLOC_DROP(alloc_heap(), sv, 1);
 }
 
-// ---- the wire
-
-// Go's Encoder with SetEscapeHTML(true), as the Go server wrote its answers: <, > and & as
-// <, > and &, and U+2028 and U+2029 escaped. JSON holds them only inside strings,
-// so escaping them in the whole text is escaping them there.
-static void sv_escape_html(str in, struct buf *out) {
-    for (size_t i = 0; i < in.len; i++) {
-        unsigned char c = (unsigned char)in.ptr[i];
-        if (c == '<') {
-            buf_put(out, STR("\\u003c"));
-        } else if (c == '>') {
-            buf_put(out, STR("\\u003e"));
-        } else if (c == '&') {
-            buf_put(out, STR("\\u0026"));
-        } else if (c == 0xE2 && i + 2 < in.len && (unsigned char)in.ptr[i + 1] == 0x80 &&
-                   ((unsigned char)in.ptr[i + 2] == 0xA8 || (unsigned char)in.ptr[i + 2] == 0xA9)) {
-            buf_put(out, (unsigned char)in.ptr[i + 2] == 0xA8 ? STR("\\u2028") : STR("\\u2029"));
-            i += 2;
-        } else {
-            buf_put_byte(out, (char)c);
-        }
-    }
-}
-
-// Writes the answer, result (JSON) when ok and the error otherwise, as one line, within ms when it
-// isn't 0.
-STATUS static enum status sv_respond(struct platform_stream s, bool ok, str text, uint64_t ms, struct error *err) {
-    struct sproto_response r = {0};
-    if (ok) {
-        r.result.some = true;
-        buf_init(&r.result.value, alloc_heap());
-        buf_put(&r.result.value, text);
-    } else {
-        buf_init(&r.error, alloc_heap());
-        buf_put(&r.error, text);
-    }
-    struct buf json;
-    struct buf line;
-    buf_init(&json, alloc_heap());
-    buf_init(&line, alloc_heap());
-    decl_json_write(&sproto_response_decl, &r, decl_json_compact, &json);
-    sv_escape_html(buf_str(&json), &line);
-    buf_put_byte(&line, '\n');
-    enum status st = status_ok;
-    if (ms == 0) {
-        st = platform_stream_write_all(s, buf_str(&line), err);
-    } else {
-        size_t sent = 0;
-        enum platform_stream_failure why = platform_stream_other;
-        st = platform_stream_write_within(s, buf_str(&line), ms, &sent, &why, err);
-    }
-    buf_drop(&line);
-    buf_drop(&json);
-    decl_drop(&sproto_response_decl, &r);
-    return st;
-}
+// ---- the requests' and answers' JSON
 
 static bool sv_blank(str s) {
     for (size_t i = 0; i < s.len; i++) {
@@ -208,39 +110,6 @@ STATUS enum status sstore_unmarshal(const struct decl_type *type, str params, vo
     return decl_json_read(type, t, value, alloc_heap(), err);
 }
 
-// Reads the first request on s into out, as Go's json.Decoder reads the first value; one that
-// doesn't read is waited on until a line of it has come, as a request is one line. False when the
-// connection ends first or it doesn't read.
-static bool sv_read_request(struct platform_stream s, struct sproto_request *out) {
-    struct allocator *heap = alloc_heap();
-    struct buf got;
-    buf_init(&got, heap);
-    enum { CHUNK = 64 << 10 };
-    char *chunk = ALLOC(heap, char, CHUNK);
-    bool ok = false;
-    for (;;) {
-        str text = buf_str(&got);
-        if (!sv_blank(text)) {
-            size_t used = 0;
-            bool found = false;
-            struct error e;
-            *out = (struct sproto_request){0};
-            if (decl_json_read_next(&sproto_request_decl, text, out, &used, &found, heap, &e) == status_ok && found) {
-                ok = true;
-                break;
-            }
-            if (str_find(text, STR("\n")) < text.len) break;
-        }
-        size_t n = 0;
-        struct error e;
-        if (platform_stream_read(s, chunk, CHUNK, &n, &e) != status_ok || n == 0) break;
-        buf_put(&got, (str){chunk, n});
-    }
-    ALLOC_DROP(heap, chunk, CHUNK);
-    buf_drop(&got);
-    return ok;
-}
-
 // v as JSON, appended to out.
 static void sv_json_string(str v, struct buf *out) {
     struct buf b;
@@ -262,6 +131,13 @@ static uint64_t sv_seq(struct sstore_server *sv, str repo) {
     bool found = false;
     size_t at = SSTORE_SEARCH(sv->seqs, repo, &found);
     return (found ? sv->seqs.items[at].n : 0) + sv->all;
+}
+
+void sstore_server_end(struct sstore_server *sv) {
+    platform_mutex_lock(&sv->mu);
+    sv->ended = true;
+    platform_cond_broadcast(&sv->bumped);
+    platform_mutex_unlock(&sv->mu);
 }
 
 void sstore_server_bump(struct sstore_server *sv, str repo) {
@@ -292,7 +168,7 @@ uint64_t sstore_server_mark(struct sstore_server *sv, str repo) {
 
 // Waits on bumped until moved passes moved or deadline (on the monotonic clock, in ms) comes.
 static void sv_wait_past(struct sstore_server *sv, uint64_t moved, uint64_t deadline) {
-    while (sv->moved == moved && !sv->closing) {
+    while (sv->moved == moved && !sv->ended) {
         uint64_t now = platform_timer_ms();
         if (now >= deadline) return;
         (void)platform_cond_wait_ms(&sv->bumped, &sv->mu, deadline - now);
@@ -308,7 +184,7 @@ uint64_t sstore_server_wait(struct sstore_server *sv, const struct sproto_wait_r
     uint64_t now = 0;
     for (;;) {
         now = sv_seq(sv, repo);
-        if (now != w->seq || sv->closing || platform_timer_ms() >= deadline) break;
+        if (now != w->seq || sv->ended || platform_timer_ms() >= deadline) break;
         sv_wait_past(sv, sv->moved, deadline);
     }
     platform_mutex_unlock(&sv->mu);
@@ -520,7 +396,7 @@ STATUS static enum status sv_pr(struct sstore_server *sv, str params, struct buf
 STATUS static enum status sv_save(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
     struct sproto_save_request r = {0};
     if (SV_DECODE(sproto_save_request, &r) != status_ok) return status_failed;
-    // The state is Go's []byte, base64 on the wire as conversation writes it: the store keeps its
+    // The state is Go's []byte, base64 in the JSON as conversation writes it: the store keeps its
     // bytes.
     struct buf bytes;
     buf_init(&bytes, alloc_heap());
@@ -655,6 +531,7 @@ STATUS enum status sstore_server_dispatch(struct sstore_server *sv, str method, 
 
 // ---- holds
 
+// What lets a hold or a wake go.
 struct sv_release {
     struct sstore_server *sv;
     uint64_t id;
@@ -680,7 +557,7 @@ struct sproto_release sstore_server_hold(struct sstore_server *sv, const struct 
     struct sv_release *r = ALLOC(alloc_heap(), struct sv_release, 1);
     platform_mutex_lock(&sv->mu);
     struct sv_hold *hold = DECL_PUSH(sv->holds, alloc_heap());
-    hold->id = ++sv->hold_seq;
+    hold->id = ++sv->last_id;
     buf_init(&hold->session, alloc_heap());
     buf_init(&hold->label, alloc_heap());
     buf_put(&hold->session, buf_str(&h->session));
@@ -978,204 +855,59 @@ void sstore_server_waiting_on(struct sstore_server *sv, str session, struct spro
 
 // ---- wake hooks
 
-// Answers h with text, once: fails "its pr-wake hook has gone" when it was answered already.
-STATUS static enum status sv_hook_answer(struct sv_hook *h, str text, struct error *err) {
-    platform_mutex_lock(&h->mu);
-    if (h->answered) {
-        platform_mutex_unlock(&h->mu);
-        error_set(err, "its pr-wake hook has gone");
-        return status_failed;
-    }
-    h->answered = true;
-    struct buf result;
-    buf_init(&result, alloc_heap());
-    sv_json_string(text, &result);
-    enum status st = sv_respond(h->stream, true, buf_str(&result), SPROTO_CALL_TIMEOUT_MS, err);
-    buf_drop(&result);
-    platform_cond_broadcast(&h->done);
-    platform_mutex_unlock(&h->mu);
-    return st;
-}
-
-static void sv_hook_gone(struct sv_hook *h) {
-    platform_mutex_lock(&h->mu);
-    h->answered = true;
-    platform_cond_broadcast(&h->done);
-    platform_mutex_unlock(&h->mu);
-}
-
 STATUS enum status sstore_server_wake_hook(struct sstore_server *sv, str session, str text, struct error *err) {
-    struct sv_hook *h = nullptr;
     platform_mutex_lock(&sv->mu);
     bool found = false;
     size_t at = SSTORE_SEARCH(sv->wakes, session, &found);
-    if (found) h = sv_hook_ref(sv->wakes.items[at].hook);
+    bool told = false;
+    if (found) {
+        const struct sproto_wake_to to = sv->wakes.items[at].to;
+        buf_drop(&sv->wakes.items[at].key);
+        SSTORE_REMOVE(sv->wakes, at);
+        told = to.told(to.context, text);
+    }
     platform_mutex_unlock(&sv->mu);
-    if (h == nullptr) {
-        error_set(err, "no pr-wake hook waits for it: its turn hasn't ended");
-        return status_failed;
-    }
-    enum status st = sv_hook_answer(h, text, err);
-    sv_hook_unref(h);
-    return st;
+    if (told) return status_ok;
+    error_set(err, found ? "its pr-wake hook has gone" : "no pr-wake hook waits for it: its turn hasn't ended");
+    return status_failed;
 }
 
-// Reads h's connection until it ends, then the hook has gone.
-static void sv_hook_reader(void *arg) {
-    struct sv_hook *h = arg;
-    char b[4096];
-    for (;;) {
-        size_t n = 0;
-        struct error e;
-        if (platform_stream_read(h->stream, b, sizeof b, &n, &e) != status_ok || n == 0) break;
+static void sv_release_wake(void *context) {
+    struct sv_release *r = context;
+    struct sstore_server *sv = r->sv;
+    platform_mutex_lock(&sv->mu);
+    for (size_t i = 0; i < sv->wakes.len; i++) {
+        if (sv->wakes.items[i].id != r->id) continue;
+        buf_drop(&sv->wakes.items[i].key);
+        SSTORE_REMOVE(sv->wakes, i);
+        break;
     }
-    sv_hook_gone(h);
+    platform_mutex_unlock(&sv->mu);
+    ALLOC_DROP(alloc_heap(), r, 1);
 }
 
-static void sv_answer_wake(struct sstore_server *sv, struct platform_stream conn, str params) {
-    struct buf session = {0};
-    struct error e;
-    if (sstore_unmarshal(&decl_string, params, &session, &e) != status_ok || session.len == 0) {
-        (void)sv_respond(conn, false, STR("a wake needs a session"), 0, &e);
-        if (session.a != nullptr) buf_drop(&session);
-        return;
-    }
-    struct sv_hook *h = ALLOC(alloc_heap(), struct sv_hook, 1);
-    *h = (struct sv_hook){.stream = conn};
-    atomic_init(&h->refs, 1);
-    platform_mutex_init(&h->mu);
-    platform_cond_init(&h->done);
-    struct sv_hook *older = nullptr;
+struct sproto_release sstore_server_wake(struct sstore_server *sv, str session, const struct sproto_wake_to *to) {
+    struct sv_release *r = ALLOC(alloc_heap(), struct sv_release, 1);
     platform_mutex_lock(&sv->mu);
     bool found = false;
-    size_t at = SSTORE_SEARCH(sv->wakes, buf_str(&session), &found);
+    size_t at = SSTORE_SEARCH(sv->wakes, session, &found);
     if (found) {
-        older = sv->wakes.items[at].hook;
+        const struct sproto_wake_to older = sv->wakes.items[at].to;
+        (void)older.told(older.context, STR(""));
     } else {
         struct sv_wake *w = SSTORE_INSERT(sv->wakes, alloc_heap(), at);
         buf_init(&w->key, alloc_heap());
-        buf_put(&w->key, buf_str(&session));
+        buf_put(&w->key, session);
     }
-    sv->wakes.items[at].hook = sv_hook_ref(h);
+    sv->wakes.items[at].id = ++sv->last_id;
+    sv->wakes.items[at].to = *to;
+    *r = (struct sv_release){.sv = sv, .id = sv->last_id};
     platform_mutex_unlock(&sv->mu);
-    if (older != nullptr) {
-        (void)sv_hook_answer(older, STR(""), &e);
-        sv_hook_unref(older);
-    }
-    struct platform_thread *reader = nullptr;
-    if (platform_thread_start(sv_hook_reader, h, 0, "pr-wake hook", &reader, &e) != status_ok) {
-        reader = nullptr;
-        sv_hook_gone(h);
-    }
-    if (sv->hooks.hook_came != nullptr) sv->hooks.hook_came(sv->hooks.context, buf_str(&session));
-    platform_mutex_lock(&h->mu);
-    while (!h->answered) {
-        platform_cond_wait(&h->done, &h->mu);
-    }
-    platform_mutex_unlock(&h->mu);
-    platform_mutex_lock(&sv->mu);
-    at = SSTORE_SEARCH(sv->wakes, buf_str(&session), &found);
-    if (found && sv->wakes.items[at].hook == h) {
-        buf_drop(&sv->wakes.items[at].key);
-        SSTORE_REMOVE(sv->wakes, at);
-        sv_hook_unref(h);
-    }
-    platform_mutex_unlock(&sv->mu);
-    // The reader ends once the connection does, which ending it here makes sure of.
-    platform_stream_shutdown(conn);
-    if (reader != nullptr) platform_thread_join(reader);
-    sv_hook_unref(h);
-    buf_drop(&session);
+    if (sv->hooks.hook_came != nullptr) sv->hooks.hook_came(sv->hooks.context, session);
+    return (struct sproto_release){.release = sv_release_wake, .context = r};
 }
 
-static void sv_answer_hold(struct sstore_server *sv, struct platform_stream conn, str params) {
-    struct sproto_hold_request h = {0};
-    struct error e;
-    if (sstore_unmarshal(&sproto_hold_request_decl, params, &h, &e) != status_ok || h.session.len == 0 ||
-        h.label.len == 0) {
-        (void)sv_respond(conn, false, STR("a hold needs a session and a label"), 0, &e);
-        decl_drop(&sproto_hold_request_decl, &h);
-        return;
-    }
-    struct sproto_release release = sstore_server_hold(sv, &h);
-    if (sv_respond(conn, true, STR("true"), 0, &e) == status_ok) {
-        char b[4096];
-        for (;;) {
-            size_t n = 0;
-            if (platform_stream_read(conn, b, sizeof b, &n, &e) != status_ok || n == 0) break;
-        }
-    }
-    release.release(release.context);
-    decl_drop(&sproto_hold_request_decl, &h);
-}
-
-// ---- serving
-
-// One connection being answered, on a thread of its own.
-struct sv_conn {
-    struct sstore_server *sv;
-    struct platform_stream stream;
-};
-
-// Answers conn's one request.
-static void sv_answer(void *arg) {
-    struct sv_conn *c = arg;
-    struct sstore_server *sv = c->sv;
-    struct sproto_request req = {0};
-    if (sv_read_request(c->stream, &req)) {
-        str method = buf_str(&req.method);
-        str params = req.params.some ? buf_str(&req.params.value) : STR("");
-        struct error e;
-        if (str_eq(method, STR("hold"))) {
-            sv_answer_hold(sv, c->stream, params);
-        } else if (str_eq(method, STR("wake"))) {
-            sv_answer_wake(sv, c->stream, params);
-        } else {
-            struct buf result;
-            buf_init(&result, alloc_heap());
-            bool ok = sstore_server_dispatch(sv, method, params, &result, &e) == status_ok;
-            struct error ignored;
-            (void)sv_respond(c->stream, ok, ok ? buf_str(&result) : error_text(&e), 0, &ignored);
-            buf_drop(&result);
-        }
-        decl_drop(&sproto_request_decl, &req);
-    }
-    platform_stream_shutdown(c->stream);
-    platform_mutex_lock(&sv->mu);
-    for (size_t i = 0; i < sv->streams.len; i++) {
-        if (sv->streams.items[i].socket != c->stream.socket) continue;
-        sv->streams.items[i] = sv->streams.items[sv->streams.len - 1];
-        sv->streams.len--;
-        break;
-    }
-    platform_stream_close(&c->stream);
-    ALLOC_DROP(alloc_heap(), c, 1);
-    sv->conns--;
-    platform_cond_broadcast(&sv->quiet);
-    platform_mutex_unlock(&sv->mu);
-}
-
-STATUS enum status sstore_server_serve(struct sstore_server *sv, struct sstore_listener *l, struct error *err) {
-    for (;;) {
-        struct platform_stream conn = {.socket = -1};
-        bool none = false;
-        if (sstore_listener_accept(l, &conn, &none, err) != status_ok) return status_failed;
-        if (none) return status_ok;
-        struct sv_conn *c = ALLOC(alloc_heap(), struct sv_conn, 1);
-        *c = (struct sv_conn){.sv = sv, .stream = conn};
-        platform_mutex_lock(&sv->mu);
-        *DECL_PUSH(sv->streams, alloc_heap()) = conn;
-        sv->conns++;
-        platform_mutex_unlock(&sv->mu);
-        struct platform_thread *t = nullptr;
-        struct error e;
-        if (platform_thread_start(sv_answer, c, 0, "strip-owner answer", &t, &e) != status_ok) {
-            sv_answer(c);
-        } else {
-            platform_thread_detach(t);
-        }
-    }
-}
+// ---- as strip-protocol's local
 
 STATUS static enum status sv_local_dispatch(void *context, str method, str params, struct buf *result, struct error *err) {
     return sstore_server_dispatch(context, method, params, result, err);
@@ -1185,6 +917,18 @@ static struct sproto_release sv_local_hold(void *context, const struct sproto_ho
     return sstore_server_hold(context, h);
 }
 
+static struct sproto_release sv_local_wake(void *context, str session, const struct sproto_wake_to *to) {
+    return sstore_server_wake(context, session, to);
+}
+
+static void sv_local_end(void *context) {
+    sstore_server_end(context);
+}
+
 struct sproto_local sstore_server_local(struct sstore_server *sv) {
-    return (struct sproto_local){.dispatch = sv_local_dispatch, .hold = sv_local_hold, .context = sv};
+    return (struct sproto_local){.dispatch = sv_local_dispatch,
+                                 .hold = sv_local_hold,
+                                 .wake = sv_local_wake,
+                                 .end = sv_local_end,
+                                 .context = sv};
 }

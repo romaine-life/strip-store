@@ -1,5 +1,5 @@
-// What the server's tests share: a server's held block now, holds, and a server serving a store on
-// a socket of its own, as strip-owner serves it (the Rust's wakehook_test.rs Serving).
+// What the server's tests share: a server's held block now, holds, and a server answering
+// this process's calls, as strip-owner's does (the Rust's wakehook_test.rs Serving).
 #ifndef SSTORE_TEST_SERVING_H
 #define SSTORE_TEST_SERVING_H
 
@@ -57,67 +57,19 @@
     return refused;
 }
 
-// A store's server on a socket of its own in a state folder of its own (XDG_STATE_HOME), served on
-// a thread until serving_stop; a call that finds no owner fails rather than starting one.
-struct serving {
+// A server on store that answers this process's calls until serving_stop, which frees it.
+[[maybe_unused]] static struct sstore_server *serving_start(struct sstore_store *store,
+                                                            const struct sstore_hooks *hooks) {
     struct sstore_server *sv;
-    struct sstore_listener *l;
-    struct platform_thread *thread;
-    enum status served;
-    struct error err;
-    struct temp base;
-};
-
-[[maybe_unused]] static void serving_run(void *arg) {
-    struct serving *s = arg;
-    s->served = sstore_server_serve(s->sv, s->l, &s->err);
+    sstore_server_new(store, hooks, &sv);
+    struct sproto_local local = sstore_server_local(sv);
+    sproto_use_local(&local);
+    return sv;
 }
 
-STATUS [[maybe_unused]] static enum status serving_no_owner(uint64_t within_ms, struct error *err) {
-    (void)within_ms;
-    error_set(err, "the test's owner isn't listening");
-    return status_failed;
-}
-
-// Points this process's calls at a state folder of its own; serving_state_drop undoes it.
-[[maybe_unused]] static struct temp serving_state(void) {
-    struct temp base = temp_new();
-    platform_env_set(platform_env_xdg_state, B(base.path));
-    struct buf dir = fresh();
-    sproto_dir(&dir);
-    struct error err;
-    must(platform_dir_create_all(B(dir), &err), &err);
-    buf_drop(&dir);
-    sproto_set_settings(&(struct sproto_settings){
-        .await_owner = serving_no_owner,
-        .restart_within_ms = 1000,
-    });
-    return base;
-}
-
-[[maybe_unused]] static void serving_state_drop(struct temp *base) {
-    sproto_set_settings(nullptr);
-    platform_env_remove(platform_env_xdg_state);
-    temp_drop(base);
-}
-
-[[maybe_unused]] static void serving_start(struct serving *s, struct sstore_store *store,
-                                           const struct sstore_hooks *hooks) {
-    *s = (struct serving){.base = serving_state()};
-    struct error err;
-    must(sstore_listen(&s->l, &err), &err);
-    sstore_server_new(store, hooks, &s->sv);
-    must(platform_thread_start(serving_run, s, 0, "serve", &s->thread, &err), &err);
-}
-
-// Closes the socket, waits for serving to end, and frees the server.
-[[maybe_unused]] static void serving_stop(struct serving *s) {
-    sstore_listener_close(s->l);
-    platform_thread_join(s->thread);
-    if (s->served != status_ok) fault("serving: %s", s->err.text);
-    sstore_server_free(s->sv);
-    sstore_listener_free(s->l);
-    serving_state_drop(&s->base);
+[[maybe_unused]] static void serving_stop(struct sstore_server *sv) {
+    sproto_use_local(nullptr);
+    sstore_server_free(sv);
 }
 
 #endif
