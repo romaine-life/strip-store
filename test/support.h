@@ -54,30 +54,17 @@ struct temp {
     buf_drop(&t->path);
 }
 
-// A store on a database of its own, and its path; the folder goes with the temp.
 struct opened {
     struct sstore_store *s;
-    struct buf path;
-    struct temp t;
 };
 
 [[maybe_unused]] static struct opened open_store(void) {
-    struct opened o = {.t = temp_new()};
-    o.path = JOIN(&o.t, "state.db");
-    struct error err;
-    must(sstore_open(B(o.path), &o.s, &err), &err);
-    return o;
-}
-
-[[maybe_unused]] static void close_store(struct sstore_store *s) {
-    struct error err;
-    must(sstore_close(s, &err), &err);
+    return (struct opened){.s = sstore_new()};
 }
 
 [[maybe_unused]] static void opened_drop(struct opened *o) {
-    if (o->s != nullptr) close_store(o->s);
-    buf_drop(&o->path);
-    temp_drop(&o->t);
+    sstore_free(o->s);
+    o->s = nullptr;
 }
 
 [[maybe_unused]] static struct sproto_note note_json(const char *json) {
@@ -110,27 +97,6 @@ struct opened {
     must(sstore_note(s, &n, &changed, &err), &err);
     decl_drop(&sproto_note_decl, &n);
     return changed;
-}
-
-// Writes text to path, making its folders.
-[[maybe_unused]] static void write_file(struct buf path, str text) {
-    str p = B(path);
-    size_t cut = p.len;
-    while (cut > 0 && p.ptr[cut - 1] != '/') {
-        cut--;
-    }
-    struct error err;
-    must(platform_dir_create_all(str_slice(p, 0, cut), &err), &err);
-    must(platform_file_write(p, text, &err), &err);
-    buf_drop(&path);
-}
-
-[[maybe_unused]] static void write_note(struct buf path, struct sproto_note n) {
-    struct buf text = fresh();
-    decl_json_write(&sproto_note_decl, &n, decl_json_compact, &text);
-    write_file(path, B(text));
-    buf_drop(&text);
-    decl_drop(&sproto_note_decl, &n);
 }
 
 #endif

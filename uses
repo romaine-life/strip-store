@@ -5,13 +5,9 @@ ix/base
 ix/decl
 # The strip's records: notes, deliveries, timings, readings, and the posts a session hears.
 ix/strip-protocol
-# The store's lock, the clock, and the files the import reads and removes.
+# The store's lock and the clock.
 ix/platform
 # platform's headers name logline's levels in their log calls.
 ix/logline
 # strip-protocol's world, which its header reads.
 ix/language
-# SQLite's memory through ix/base's heap, set once for the process (ORD-384).
-ix/sqlite-world
-# The database: sqlite.org's own amalgamation, the world's one SQLite (ORD-326).
-sqlite

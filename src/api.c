@@ -54,26 +54,8 @@ void sstore_put_row(struct sstore_store *s, str key, struct sstore_row *row) {
     s->prs.items[i].row = *row;
 }
 
-STATUS static enum status write_note(sqlite3 *db, const struct sstore_row *next, str key, const struct sproto_note *n,
-                              bool new_link, const struct sstore_names *tell, const struct sproto_note *event,
-                              const struct sproto_timings *times, struct error *err) {
-    if (sstore_begin(db, err) != status_ok) return status_failed;
-    enum status st = sstore_write_row(db, next, err);
-    if (st == status_ok && new_link) st = sstore_write_link(db, key, buf_str(&n->session), buf_str(&n->pane), err);
-    for (size_t i = 0; st == status_ok && i < tell->len; i++) {
-        str session = buf_str(&tell->items[i]);
-        st = sstore_write_history(db, session, event, err);
-        if (st == status_ok) st = sstore_trim_history(db, session, err);
-    }
-    if (st == status_ok) st = sstore_write_timings(db, times->items, times->len, err);
-    if (st != status_ok) {
-        sstore_rollback(db);
-        return st;
-    }
-    return sstore_commit(db, err);
-}
 
-STATUS static enum status note_locked(struct sstore_store *s, const struct sproto_note *given, bool *changed, struct error *err) {
+static bool note_locked(struct sstore_store *s, const struct sproto_note *given) {
     struct allocator *a = s->a;
     struct buf key;
     buf_init(&key, alloc_heap());
@@ -99,7 +81,7 @@ STATUS static enum status note_locked(struct sstore_store *s, const struct sprot
     }
     bool news = r->note.url.len == 0 || !str_eq(buf_str(&r->note.state), buf_str(&n.state)) ||
                 !str_eq(buf_str(&r->note.detail), buf_str(&n.detail));
-    *changed = news || !str_eq(buf_str(&r->note.title), buf_str(&n.title)) || !checks_equal(&r->note, &n) ||
+    bool changed = news || !str_eq(buf_str(&r->note.title), buf_str(&n.title)) || !checks_equal(&r->note, &n) ||
                !sstore_stages_equal(&r->note, &n) || !str_eq(buf_str(&r->note.queue), buf_str(&n.queue)) ||
                !str_eq(buf_str(&r->note.ahead), buf_str(&n.ahead));
     str session = buf_str(&n.session);
@@ -136,31 +118,18 @@ STATUS static enum status note_locked(struct sstore_store *s, const struct sprot
     struct sproto_timings times = {0};
     sproto_finished(&event, alloc_heap(), &times);
 
-    enum status st = write_note(s->db, &next, buf_str(&key), &n, new_link, &tell, &event, &times, err);
-    if (st == status_ok) {
-        for (size_t i = 0; i < times.len; i++) {
-            sstore_add_timing(s, &times.items[i]);
-        }
-        if (new_link) sstore_pairs_set(&next.links, session, buf_str(&n.pane));
-        sstore_put_row(s, buf_str(&key), &next);
-        for (size_t i = 0; i < tell.len; i++) {
-            sstore_remember(s, buf_str(&tell.items[i]), &event);
-        }
-        if (finished) {
-            const struct sstore_row *now = sstore_row_at(s, buf_str(&key));
-            st = sstore_write_landing(s, now, err);
-            if (st == status_ok) st = sstore_write_delivery(s, now, err);
-        }
-    } else {
-        sstore_row_drop(&next);
-    }
-    *changed = *changed || new_link;
+    for (size_t i = 0; i < times.len; i++) sstore_add_timing(s, &times.items[i]);
+    if (new_link) sstore_pairs_set(&next.links, session, buf_str(&n.pane));
+    sstore_put_row(s, buf_str(&key), &next);
+    for (size_t i = 0; i < tell.len; i++) sstore_remember(s, buf_str(&tell.items[i]), &event);
+    changed = changed || new_link;
+    if (changed || tell.len > 0) sstore_moved(s);
     sproto_timings_drop(&times);
     decl_drop(&sproto_note_decl, &event);
     sstore_names_drop(&tell);
     decl_drop(&sproto_note_decl, &n);
     buf_drop(&key);
-    return st;
+    return changed;
 }
 
 STATUS enum status sstore_note(struct sstore_store *s, const struct sproto_note *n, bool *changed, struct error *err) {
@@ -170,10 +139,9 @@ STATUS enum status sstore_note(struct sstore_store *s, const struct sproto_note 
         return status_failed;
     }
     lock(s);
-    enum status st = note_locked(s, n, changed, err);
-    if (st != status_ok) *changed = false;
+    *changed = note_locked(s, n);
     unlock(s);
-    return st;
+    return status_ok;
 }
 
 static void swap_notes(struct sproto_note *x, struct sproto_note *y) {
@@ -259,26 +227,17 @@ void sstore_put_conv(struct sstore_store *s, str id, int64_t version, str state)
     set_text(&c->state, state);
 }
 
-STATUS enum status sstore_save(struct sstore_store *s, str id, int64_t version, const str *state, bool *saved,
-                               struct error *err) {
-    *saved = false;
+bool sstore_save(struct sstore_store *s, str id, int64_t version, str state) {
     lock(s);
     bool found = false;
     size_t i = SSTORE_SEARCH(s->conversations, id, &found);
     int64_t held = found ? s->conversations.items[i].version : 0;
-    enum status st = status_ok;
     if (held == version) {
-        st = sstore_exec(s->db,
-                     "INSERT INTO conversations (id, version, state) VALUES (?, ?, ?)\n"
-                     "\t\tON CONFLICT (id) DO UPDATE SET version = excluded.version, state = excluded.state",
-                     SSTORE_ARGS(SSTORE_TEXT(id), SSTORE_INT(version + 1), state != nullptr ? SSTORE_BLOB(*state) : SSTORE_NULL), err);
-        if (st == status_ok) {
-            sstore_put_conv(s, id, version + 1, state != nullptr ? *state : (str){0});
-            *saved = true;
-        }
+        sstore_put_conv(s, id, version + 1, state);
+        sstore_moved(s);
     }
     unlock(s);
-    return st;
+    return held == version;
 }
 
 void sstore_states(struct sstore_store *s, struct allocator *a, struct sstore_states *out) {
@@ -303,27 +262,24 @@ void sstore_states_drop(struct sstore_states *l) {
     *l = (struct sstore_states){0};
 }
 
-STATUS enum status sstore_rewrite(struct sstore_store *s, bool (*change)(void *context, str id, str state, struct buf *out),
-                                  void *context, bool *any, struct error *err) {
-    *any = false;
+bool sstore_rewrite(struct sstore_store *s, bool (*change)(void *context, str id, str state, struct buf *out),
+                    void *context) {
+    bool any = false;
     lock(s);
-    enum status st = status_ok;
     struct buf next;
     buf_init(&next, alloc_heap());
-    for (size_t i = 0; st == status_ok && i < s->conversations.len; i++) {
+    for (size_t i = 0; i < s->conversations.len; i++) {
         struct sstore_conv *c = &s->conversations.items[i];
         buf_clear(&next);
         if (!change(context, buf_str(&c->id), buf_str(&c->state), &next)) continue;
-        st = sstore_exec(s->db, "UPDATE conversations SET version = ?, state = ? WHERE id = ?",
-                     SSTORE_ARGS(SSTORE_INT(c->version + 1), SSTORE_BLOB(buf_str(&next)), SSTORE_TEXT(buf_str(&c->id))), err);
-        if (st != status_ok) break;
         c->version++;
         set_text(&c->state, buf_str(&next));
-        *any = true;
+        any = true;
     }
     buf_drop(&next);
+    if (any) sstore_moved(s);
     unlock(s);
-    return st;
+    return any;
 }
 
 void sstore_unfinished(struct sstore_store *s, struct allocator *a, struct sstore_open_prs *out) {
@@ -354,42 +310,21 @@ void sstore_open_prs_drop(struct sstore_open_prs *l) {
     *l = (struct sstore_open_prs){0};
 }
 
-STATUS enum status sstore_set_stale(struct sstore_store *s, const struct sproto_note *n, bool stale, struct error *err) {
+void sstore_set_stale(struct sstore_store *s, const struct sproto_note *n, bool stale) {
     struct buf key;
     buf_init(&key, alloc_heap());
     sproto_note_key(n, &key);
     lock(s);
-    enum status st = status_ok;
     struct sstore_row *r = sstore_row_at(s, buf_str(&key));
-    if (r != nullptr && r->stale != stale) {
-        st = sstore_exec(s->db, "UPDATE prs SET stale = ? WHERE key = ?", SSTORE_ARGS(SSTORE_INT(stale ? 1 : 0), SSTORE_TEXT(buf_str(&key))),
-                     err);
-        if (st == status_ok) r->stale = stale;
-    }
+    if (r != nullptr) r->stale = stale;
     unlock(s);
     buf_drop(&key);
-    return st;
 }
 
-STATUS enum status sstore_add_timings(struct sstore_store *s, const struct sproto_timing *times, size_t count,
-                                      struct error *err) {
+void sstore_add_timings(struct sstore_store *s, const struct sproto_timing *times, size_t count) {
     lock(s);
-    enum status st = sstore_begin(s->db, err);
-    if (st == status_ok) {
-        st = sstore_write_timings(s->db, times, count, err);
-        if (st == status_ok) {
-            st = sstore_commit(s->db, err);
-        } else {
-            sstore_rollback(s->db);
-        }
-    }
-    if (st == status_ok) {
-        for (size_t i = 0; i < count; i++) {
-            sstore_add_timing(s, &times[i]);
-        }
-    }
+    for (size_t i = 0; i < count; i++) sstore_add_timing(s, &times[i]);
     unlock(s);
-    return st;
 }
 
 bool sstore_timed(struct sstore_store *s, str repo) {
@@ -414,37 +349,24 @@ int64_t sstore_usual(struct sstore_store *s, str repo, str name) {
     return usual;
 }
 
-STATUS enum status sstore_set_account(struct sstore_store *s, const struct sproto_account_reading *r, bool *kept,
-                                      struct error *err) {
-    *kept = false;
+bool sstore_set_account(struct sstore_store *s, const struct sproto_account_reading *r) {
     str provider = buf_str(&r->provider);
     lock(s);
     bool found = false;
     size_t i = SSTORE_SEARCH(s->accounts, provider, &found);
-    enum status st = status_ok;
-    if (!found || s->accounts.items[i].reading.observed < r->observed) {
-        // Go's nil reading is NULL, which the column refuses.
-        st = sstore_exec(s->db,
-                     "INSERT INTO account (provider, observed, reading) VALUES (?, ?, ?)\n"
-                     "\t\tON CONFLICT (provider) DO UPDATE SET observed = excluded.observed, reading = "
-                     "excluded.reading",
-                     SSTORE_ARGS(SSTORE_TEXT(provider), SSTORE_INT(r->observed),
-                             r->reading.some ? SSTORE_BLOB(buf_str(&r->reading.value)) : SSTORE_NULL),
-                     err);
-        if (st == status_ok) {
-            if (found) {
-                decl_drop(&sproto_account_reading_decl, &s->accounts.items[i].reading);
-            } else {
-                struct sstore_account_rec *e = SSTORE_INSERT(s->accounts, s->a, i);
-                buf_init(&e->provider, s->a);
-                buf_put(&e->provider, provider);
-            }
-            sstore_copy(&sproto_account_reading_decl, r, &s->accounts.items[i].reading, s->a);
-            *kept = true;
+    bool newer = !found || s->accounts.items[i].reading.observed < r->observed;
+    if (newer) {
+        if (found) {
+            decl_drop(&sproto_account_reading_decl, &s->accounts.items[i].reading);
+        } else {
+            struct sstore_account_rec *e = SSTORE_INSERT(s->accounts, s->a, i);
+            buf_init(&e->provider, s->a);
+            buf_put(&e->provider, provider);
         }
+        sstore_copy(&sproto_account_reading_decl, r, &s->accounts.items[i].reading, s->a);
     }
     unlock(s);
-    return st;
+    return newer;
 }
 
 bool sstore_account(struct sstore_store *s, str provider, struct allocator *a, struct sproto_account_reading *out) {
@@ -456,31 +378,24 @@ bool sstore_account(struct sstore_store *s, str provider, struct allocator *a, s
     return found;
 }
 
-STATUS enum status sstore_ask(struct sstore_store *s, str session, str text, struct error *err) {
+void sstore_ask(struct sstore_store *s, str session, str text) {
     lock(s);
-    enum status st =
-        sstore_exec(s->db, "INSERT INTO ask (session, text) VALUES (?, ?)", SSTORE_ARGS(SSTORE_TEXT(session), SSTORE_TEXT(text)), err);
+    struct sstore_ask_rec *a = DECL_PUSH(s->asks, s->a);
+    a->id = ++s->last_ask;
+    buf_init(&a->session, s->a);
+    buf_put(&a->session, session);
+    buf_init(&a->text, s->a);
+    buf_put(&a->text, text);
+    sstore_moved(s);
     unlock(s);
-    return st;
 }
 
-STATUS enum status sstore_set_ci_load(struct sstore_store *s, const struct sproto_ci_load *l, struct error *err) {
-    struct buf data;
-    buf_init(&data, alloc_heap());
-    sstore_marshal(&sproto_ci_load_decl, l, &data);
+void sstore_set_ci_load(struct sstore_store *s, const struct sproto_ci_load *l) {
     lock(s);
-    enum status st = sstore_exec(s->db,
-                             "INSERT INTO ci_load (id, reading) VALUES (1, ?)\n"
-                             "\t\tON CONFLICT (id) DO UPDATE SET reading = excluded.reading",
-                             SSTORE_ARGS(SSTORE_BLOB(buf_str(&data))), err);
-    if (st == status_ok) {
-        if (s->has_ci_load) decl_drop(&sproto_ci_load_decl, &s->ci_load);
-        sstore_copy(&sproto_ci_load_decl, l, &s->ci_load, s->a);
-        s->has_ci_load = true;
-    }
+    if (s->has_ci_load) decl_drop(&sproto_ci_load_decl, &s->ci_load);
+    sstore_copy(&sproto_ci_load_decl, l, &s->ci_load, s->a);
+    s->has_ci_load = true;
     unlock(s);
-    buf_drop(&data);
-    return st;
 }
 
 bool sstore_ci_load(struct sstore_store *s, struct allocator *a, struct sproto_ci_load *out) {
@@ -491,69 +406,38 @@ bool sstore_ci_load(struct sstore_store *s, struct allocator *a, struct sproto_c
     return has;
 }
 
-STATUS enum status sstore_set_cursor(struct sstore_store *s, str topic, const struct sstore_cursor *c, struct error *err) {
+void sstore_set_cursor(struct sstore_store *s, const struct sstore_cursor *c) {
     lock(s);
-    enum status st = sstore_exec(s->db,
-                             "INSERT INTO stream_cursor (topic, id, time) VALUES (?, ?, ?)\n"
-                             "\t\tON CONFLICT (topic) DO UPDATE SET id = excluded.id, time = excluded.time",
-                             SSTORE_ARGS(SSTORE_TEXT(topic), SSTORE_TEXT(buf_str(&c->id)), SSTORE_INT(c->time)), err);
+    if (s->has_cursor) decl_drop(&sstore_cursor_decl, &s->cursor);
+    sstore_copy(&sstore_cursor_decl, c, &s->cursor, s->a);
+    s->has_cursor = true;
     unlock(s);
-    return st;
 }
 
-bool sstore_cursor_of(struct sstore_store *s, str topic, struct allocator *a, struct sstore_cursor *out) {
+bool sstore_cursor_of(struct sstore_store *s, struct allocator *a, struct sstore_cursor *out) {
     lock(s);
-    sqlite3_stmt *st = nullptr;
-    struct error ignored;
-    bool row = false;
-    if (sstore_query(s->db, "SELECT id, time FROM stream_cursor WHERE topic = ?", SSTORE_ARGS(SSTORE_TEXT(topic)), &st,
-                 &ignored) == status_ok &&
-        sstore_step(s->db, st, &row, &ignored) == status_ok && row &&
-        sqlite3_column_type(st, 0) != SQLITE_NULL && sqlite3_column_type(st, 1) == SQLITE_INTEGER) {
-        *out = (struct sstore_cursor){0};
-        buf_init(&out->id, a);
-        sstore_column(st, 0, &out->id);
-        out->time = sstore_column_int(st, 1);
-    } else {
-        row = false;
-    }
-    sqlite3_finalize(st);
+    bool has = s->has_cursor;
+    if (has) sstore_copy(&sstore_cursor_decl, &s->cursor, out, a);
     unlock(s);
-    return row;
+    return has;
 }
 
-STATUS enum status sstore_drop_cursor(struct sstore_store *s, str topic, struct error *err) {
-    lock(s);
-    enum status st = sstore_exec(s->db, "DELETE FROM stream_cursor WHERE topic = ?", SSTORE_ARGS(SSTORE_TEXT(topic)), err);
-    unlock(s);
-    return st;
-}
 
-STATUS enum status sstore_ticket_records(struct sstore_store *s, struct allocator *a, struct sstore_ticket_records *out,
-                                         struct error *err) {
+void sstore_ticket_records(struct sstore_store *s, struct allocator *a, struct sstore_ticket_records *out) {
     *out = (struct sstore_ticket_records){0};
     lock(s);
-    sqlite3_stmt *st = nullptr;
-    enum status rc = sstore_query(s->db, "SELECT key, ticket, text, close, commented FROM ticket_records ORDER BY key",
-                              nullptr, 0, &st, err);
-    bool row = true;
-    while (rc == status_ok) {
-        rc = sstore_step(s->db, st, &row, err);
-        if (rc != status_ok || !row) break;
+    for (size_t i = 0; i < s->tickets.len; i++) {
+        const struct sstore_ticket_record *t = &s->tickets.items[i];
         struct sstore_ticket_record *r = DECL_PUSH(*out, a);
+        *r = (struct sstore_ticket_record){.close = t->close, .commented = t->commented};
         buf_init(&r->key, a);
+        buf_put(&r->key, buf_str(&t->key));
         buf_init(&r->ticket, a);
+        buf_put(&r->ticket, buf_str(&t->ticket));
         buf_init(&r->text, a);
-        sstore_column(st, 0, &r->key);
-        sstore_column(st, 1, &r->ticket);
-        sstore_column(st, 2, &r->text);
-        r->close = sstore_column_int(st, 3) != 0;
-        r->commented = sstore_column_int(st, 4) != 0;
+        buf_put(&r->text, buf_str(&t->text));
     }
-    sqlite3_finalize(st);
     unlock(s);
-    if (rc != status_ok) sstore_ticket_records_drop(out);
-    return rc;
 }
 
 void sstore_ticket_records_drop(struct sstore_ticket_records *l) {
@@ -570,17 +454,23 @@ str sstore_ticket_id(const struct sstore_ticket_record *r) {
     return sstore_path_base(buf_str(&r->ticket));
 }
 
-STATUS enum status sstore_ticket_commented(struct sstore_store *s, str key, struct error *err) {
+void sstore_ticket_commented(struct sstore_store *s, str key) {
     lock(s);
-    enum status st =
-        sstore_exec(s->db, "UPDATE ticket_records SET commented = 1 WHERE key = ?", SSTORE_ARGS(SSTORE_TEXT(key)), err);
+    bool found = false;
+    size_t i = SSTORE_SEARCH(s->tickets, key, &found);
+    if (found) s->tickets.items[i].commented = true;
     unlock(s);
-    return st;
 }
 
-STATUS enum status sstore_ticket_recorded(struct sstore_store *s, str key, struct error *err) {
+void sstore_ticket_recorded(struct sstore_store *s, str key) {
     lock(s);
-    enum status st = sstore_exec(s->db, "DELETE FROM ticket_records WHERE key = ?", SSTORE_ARGS(SSTORE_TEXT(key)), err);
+    bool found = false;
+    size_t i = SSTORE_SEARCH(s->tickets, key, &found);
+    if (found) {
+        buf_drop(&s->tickets.items[i].key);
+        buf_drop(&s->tickets.items[i].ticket);
+        buf_drop(&s->tickets.items[i].text);
+        SSTORE_REMOVE(s->tickets, i);
+    }
     unlock(s);
-    return st;
 }

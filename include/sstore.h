@@ -1,12 +1,11 @@
-// strip-owner's side of the strip's data (ix/strip-store, ORD-129): the SQLite store of which
+// strip-owner's side of the strip's data (ix/strip-store, ORD-129), in memory alone: which
 // conversation holds which pull request and how each lands and is delivered, its work packages,
-// approvals, runs and timings. The C port of the Rust crate, which ported the Go package
-// stripstore; the Rust is in this repository's history. The database's tables and columns and
-// every JSON value in them are the Go's and the Rust's, so each reads the file the others wrote.
+// approvals, runs and timings. Nothing of it is on the disk: a session's own part is its window's to
+// keep (sstore_keep, sstore_take), and the rest is asked for again.
 //
 // Strings are base's str; owned text is base's struct buf. A record a function gives (a note, a
 // conversation, a reading) is the caller's, made from the allocator it passes, and given back by
-// decl_drop with the record's type. Every change is written through to SQLite before it returns.
+// decl_drop with the record's type.
 #ifndef SSTORE_H
 #define SSTORE_H
 
@@ -225,11 +224,19 @@ struct sstore_store;
 #define SSTORE_TIMINGS_KEPT 20u
 #define SSTORE_TIMED_ENOUGH 5u
 
-// Loads the database at path, making it the first time: WAL, synchronous NORMAL, and a busy
-// timeout of 5 s, as the Rust and the Go open it. Fails "opening <path>: <why>".
-STATUS enum status sstore_open(str path, struct sstore_store **out, struct error *err);
-// Closes the database and frees the store.
-STATUS enum status sstore_close(struct sstore_store *s, struct error *err);
+// A store holding nothing, and its end.
+struct sstore_store *sstore_new(void);
+void sstore_free(struct sstore_store *s);
+// Has moved called after each change to what a session's window keeps, with the store's lock held.
+void sstore_on_moved(struct sstore_store *s, void (*moved)(void *context), void *context);
+
+// What session's window keeps of it (kept.c), appended to out.
+void sstore_keep(struct sstore_store *s, str session, struct buf *out);
+// What session's window kept, put back beside what has come since; fails when it doesn't read.
+STATUS enum status sstore_take(struct sstore_store *s, str session, str kept, struct error *err);
+// session's window has closed: what is its alone goes, and each PR left with nobody on it, once it
+// isn't in flight.
+void sstore_end(struct sstore_store *s, str session);
 
 // Records a tool's decision and says (*changed) whether anything the strip shows changed. A note
 // with no URL is refused.
@@ -240,48 +247,41 @@ void sstore_conversation(struct sstore_store *s, str id, str session, struct all
 // The PR at url as a strip shows it, whichever conversation holds it; false for none.
 bool sstore_pr(struct sstore_store *s, str url, struct allocator *a, struct sproto_note *out);
 // Replaces id's state if nobody saved since version was read, and says (*saved) whether it did.
-// A null state is Go's nil, which the database refuses, as it refuses the Go's.
-STATUS enum status sstore_save(struct sstore_store *s, str id, int64_t version, const str *state, bool *saved,
-                               struct error *err);
+bool sstore_save(struct sstore_store *s, str id, int64_t version, str state);
 // Every conversation's saved state, into *out (a's).
 void sstore_states(struct sstore_store *s, struct allocator *a, struct sstore_states *out);
 // Passes every conversation's state to change, in the ids' order, and saves each one it changes
-// (change appends the new state to out and returns true), saying (*any) whether it changed any.
-STATUS enum status sstore_rewrite(struct sstore_store *s, bool (*change)(void *context, str id, str state, struct buf *out),
-                                  void *context, bool *any, struct error *err);
+// (change appends the new state to out and returns true), saying whether it changed any.
+bool sstore_rewrite(struct sstore_store *s, bool (*change)(void *context, str id, str state, struct buf *out),
+                    void *context);
 // Every PR still open as far as the records know, into *out (a's).
 void sstore_unfinished(struct sstore_store *s, struct allocator *a, struct sstore_open_prs *out);
 // Marks whether a PR's saved state may be out of date.
-STATUS enum status sstore_set_stale(struct sstore_store *s, const struct sproto_note *n, bool stale, struct error *err);
+void sstore_set_stale(struct sstore_store *s, const struct sproto_note *n, bool stale);
 // Saves times, ones already held counting once.
-STATUS enum status sstore_add_timings(struct sstore_store *s, const struct sproto_timing *times, size_t count,
-                                      struct error *err);
+void sstore_add_timings(struct sstore_store *s, const struct sproto_timing *times, size_t count);
 // Whether the store holds enough whole PRs' times on repo to go on.
 bool sstore_timed(struct sstore_store *s, str repo);
 // The median of name's recent times on repo, 0 with none.
 int64_t sstore_usual(struct sstore_store *s, str repo, str name);
-// Keeps r unless a reading as new is held, and says (*kept) whether it kept it. A reading with no
-// JSON is Go's nil, which the column refuses.
-STATUS enum status sstore_set_account(struct sstore_store *s, const struct sproto_account_reading *r, bool *kept,
-                                      struct error *err);
+// Keeps r unless a reading as new is held, and says whether it kept it.
+bool sstore_set_account(struct sstore_store *s, const struct sproto_account_reading *r);
 // The newest reading of provider's limits; false for none.
 bool sstore_account(struct sstore_store *s, str provider, struct allocator *a, struct sproto_account_reading *out);
 // Keeps text for session.
-STATUS enum status sstore_ask(struct sstore_store *s, str session, str text, struct error *err);
+void sstore_ask(struct sstore_store *s, str session, str text);
 // Keeps l as the newest CI load reading.
-STATUS enum status sstore_set_ci_load(struct sstore_store *s, const struct sproto_ci_load *l, struct error *err);
+void sstore_set_ci_load(struct sstore_store *s, const struct sproto_ci_load *l);
 // The newest CI load reading; false for none.
 bool sstore_ci_load(struct sstore_store *s, struct allocator *a, struct sproto_ci_load *out);
-// Keeps c as topic's last applied message; topic's, if one is kept (false for none); forgets it.
-STATUS enum status sstore_set_cursor(struct sstore_store *s, str topic, const struct sstore_cursor *c, struct error *err);
-bool sstore_cursor_of(struct sstore_store *s, str topic, struct allocator *a, struct sstore_cursor *out);
-STATUS enum status sstore_drop_cursor(struct sstore_store *s, str topic, struct error *err);
+// Keeps c as the last applied message; the one kept, false for none.
+void sstore_set_cursor(struct sstore_store *s, const struct sstore_cursor *c);
+bool sstore_cursor_of(struct sstore_store *s, struct allocator *a, struct sstore_cursor *out);
 // The release records still to go on their work packages, oldest key first, into *out (a's).
-STATUS enum status sstore_ticket_records(struct sstore_store *s, struct allocator *a, struct sstore_ticket_records *out,
-                                         struct error *err);
+void sstore_ticket_records(struct sstore_store *s, struct allocator *a, struct sstore_ticket_records *out);
 // Records that key's release record is on its work package; ends key's record.
-STATUS enum status sstore_ticket_commented(struct sstore_store *s, str key, struct error *err);
-STATUS enum status sstore_ticket_recorded(struct sstore_store *s, str key, struct error *err);
+void sstore_ticket_commented(struct sstore_store *s, str key);
+void sstore_ticket_recorded(struct sstore_store *s, str key);
 
 // ---- landing (api.rs's second half)
 //
@@ -309,37 +309,33 @@ void sstore_alert_for(struct sstore_store *s, const struct sproto_note *n, struc
 // The session whose window shows the PR's release record, and that record; neither for none.
 void sstore_show_for(struct sstore_store *s, const struct sproto_note *n, struct buf *session, struct buf *record);
 // Marks a recorded PR for landing; its note's session owns it if nobody does.
-STATUS enum status sstore_hand(struct sstore_store *s, const struct sproto_note *n, struct error *err);
+void sstore_hand(struct sstore_store *s, const struct sproto_note *n);
 // Whether a GitHub PR is next to land in its repo; whether a PR is marked for landing and not
 // finished.
 bool sstore_front(struct sstore_store *s, const struct sproto_note *n);
 bool sstore_landing(struct sstore_store *s, const struct sproto_note *n);
-// Records what stops a PR landing, with the head it was found on, and says (*news) whether that is
+// Records what stops a PR landing, with the head it was found on, and says whether that is
 // news.
-STATUS enum status sstore_trouble(struct sstore_store *s, const struct sproto_note *n, str problem, str head,
-                                  bool *news, struct error *err);
+bool sstore_trouble(struct sstore_store *s, const struct sproto_note *n, str problem, str head);
 // What stops a PR landing or delivering that its session is to hear.
 void sstore_problem(struct sstore_store *s, const struct sproto_note *n, struct buf *out);
 // The PR with key has nothing for its owner to hear under its own key.
 bool sstore_quiet(struct sstore_store *s, str key);
 // session's PRs landing with a problem found on a head, into *out.
 void sstore_problems(struct sstore_store *s, str session, struct allocator *a, struct sstore_problems *out);
-// Clears a PR's problem once its head is no longer the one it was found on (*cleared).
-STATUS enum status sstore_moot(struct sstore_store *s, const struct sproto_note *n, str head, bool *cleared,
-                               struct error *err);
-// The first thing session hasn't heard, into *out (*some false for nothing).
-STATUS enum status sstore_next(struct sstore_store *s, str session, struct allocator *a, struct sstore_tell *out,
-                               bool *some, struct error *err);
-// Marks t heard by its session, once its window has taken it, and says (*marked) whether it marked
+// Clears a PR's problem once its head is no longer the one it was found on: whether it did.
+bool sstore_moot(struct sstore_store *s, const struct sproto_note *n, str head);
+// The first thing session hasn't heard, into *out (false for nothing).
+bool sstore_next(struct sstore_store *s, str session, struct allocator *a, struct sstore_tell *out);
+// Marks t heard by its session, once its window has taken it, and says  whether it marked
 // anything.
-STATUS enum status sstore_told(struct sstore_store *s, const struct sstore_tell *t, bool *marked, struct error *err);
+bool sstore_told(struct sstore_store *s, const struct sstore_tell *t);
 // Whether the PR is on its way to delivered; every merged PR still on its way, into *out.
 bool sstore_is_delivering(struct sstore_store *s, const struct sproto_note *n);
 void sstore_delivering(struct sstore_store *s, struct allocator *a, struct sstore_delivering_prs *out);
-// Records how far the PR's delivery has come and what stops it, and says (*news) whether that is
+// Records how far the PR's delivery has come and what stops it, and says whether that is
 // news.
-STATUS enum status sstore_deliver(struct sstore_store *s, const struct sproto_note *n, const struct sproto_delivery *d,
-                                  str problem, bool *news, struct error *err);
+bool sstore_deliver(struct sstore_store *s, const struct sproto_note *n, const struct sproto_delivery *d, str problem);
 // What session waits for, as its window's hold names it, "" for nothing.
 void sstore_waiting(struct sstore_store *s, str session, struct buf *out);
 // The phase of each PR session waits on, by key.
@@ -351,9 +347,8 @@ bool sstore_phase_of(struct sstore_store *s, str session, str repo, int64_t numb
                      struct buf *phase);
 // session waits on the PR from outside (AGT-59).
 STATUS enum status sstore_wait(struct sstore_store *s, const struct sproto_note *n, str session, struct error *err);
-// Marks a PR someone waits on for following, and says (*delivering) whether it is delivering.
-STATUS enum status sstore_follow_waited(struct sstore_store *s, const struct sproto_note *n, bool *delivering,
-                                        struct error *err);
+// Marks a PR someone waits on for following, and says  whether it is delivering.
+bool sstore_follow_waited(struct sstore_store *s, const struct sproto_note *n);
 // Whether session's remote wait on the PR is over.
 bool sstore_remote_over(struct sstore_store *s, const struct sproto_note *n, str session);
 
@@ -365,28 +360,22 @@ bool sstore_pending_kind(struct sstore_store *s, str session, str kind, struct a
                          struct sstore_approval *out);
 // Every pending grant, by key, into *out.
 void sstore_pending_approvals(struct sstore_store *s, struct allocator *a, struct sstore_pending_approvals *out);
-// Records ap's decision, and says (*news) whether it was news.
-STATUS enum status sstore_decide(struct sstore_store *s, const struct sstore_approval *ap,
-                                 const struct sstore_decision *d, bool *news, struct error *err);
+// Records ap's decision, and says whether it was news.
+bool sstore_decide(struct sstore_store *s, const struct sstore_approval *ap, const struct sstore_decision *d);
 // session's first pending grant as JSON, for its window, "" for none.
 void sstore_window_approval(struct sstore_store *s, str session, struct buf *out);
 // The posts and table rows of session's pending grants that hold it.
 void sstore_approval_posts(struct sstore_store *s, str session, struct sproto_clock now, struct allocator *a,
                            struct sstore_names *posts, struct sstore_names *rows);
 
-// Records a run's event, sent at at, and gives the run as kept (*out, a's).
-STATUS enum status sstore_put_run(struct sstore_store *s, str repo, str sha, const struct sproto_run_event *e,
-                                  int64_t at, struct allocator *a, struct sstore_run *out, struct error *err);
-// The run repo's number, if it is kept whole since runs were kept.
+// Records a run's event, sent at at. A run is kept a day.
+void sstore_put_run(struct sstore_store *s, str repo, str sha, const struct sproto_run_event *e, int64_t at);
+// The run repo's number, if it was heard of whole.
 bool sstore_known_run(struct sstore_store *s, str repo, int64_t number, struct allocator *a, struct sstore_run *out);
-// Every run on repo's commit sha, newest first; every whole run of repo's workflow seen since
-// since, newest first. Each says (*complete) whether the list is complete since since.
-void sstore_runs_on(struct sstore_store *s, str repo, str sha, int64_t since, struct allocator *a,
-                    struct sstore_runs *out, bool *complete);
-void sstore_runs_of(struct sstore_store *s, str repo, str workflow, int64_t since, struct allocator *a,
-                    struct sstore_runs *out, bool *complete);
-// Records from when runs are kept.
-STATUS enum status sstore_set_runs_from(struct sstore_store *s, int64_t at, struct error *err);
+// Every run kept on repo's commit sha, newest first.
+void sstore_runs_on(struct sstore_store *s, str repo, str sha, struct allocator *a, struct sstore_runs *out);
+// Runs first heard of from at on are heard of whole.
+void sstore_set_runs_from(struct sstore_store *s, int64_t at);
 
 // The held block's post for the PR with key, "" for none; hide drops the head's checks that say
 // nothing (a null check for none).
@@ -395,10 +384,6 @@ void sstore_hold_post(struct sstore_store *s, str key, bool remote, struct sprot
 // The PR's row in a held block's table (link) and what is under way for it (heading); false for
 // none.
 bool sstore_hold_line(struct sstore_store *s, str key, bool remote, struct buf *link, struct buf *heading);
-
-// Moves what pr-strip and tmux-strip kept in files under base into the store, then removes their
-// folders.
-STATUS enum status sstore_import(struct sstore_store *s, str base, struct error *err);
 
 // A release record as it goes on a work package: the post without claude-harness's layout marks, a
 // line holding only an HTML comment (Go's `(?m)^<!--.*-->\n?`), trimmed; appended to out.

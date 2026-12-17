@@ -238,13 +238,11 @@ STATUS static enum status sv_note(struct sstore_server *sv, str params, struct b
 STATUS static enum status sv_land(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
     struct sproto_note n = {0};
     if (SV_DECODE(sproto_note, &n) != status_ok) return status_failed;
-    enum status st = sstore_hand(sv->store, &n, err);
-    if (st == status_ok) {
-        if (sv->hooks.handed != nullptr) sv->hooks.handed(sv->hooks.context, &n);
-        sv_json_bool(sv_listening(sv), result);
-    }
+    sstore_hand(sv->store, &n);
+    if (sv->hooks.handed != nullptr) sv->hooks.handed(sv->hooks.context, &n);
+    sv_json_bool(sv_listening(sv), result);
     decl_drop(&sproto_note_decl, &n);
-    return st;
+    return status_ok;
 }
 
 STATUS static enum status sv_own(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
@@ -351,13 +349,11 @@ STATUS static enum status sv_landing(struct sstore_server *sv, str params, struc
 STATUS static enum status sv_ask(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
     struct sproto_ask_request a = {0};
     if (SV_DECODE(sproto_ask_request, &a) != status_ok) return status_failed;
-    enum status st = sstore_ask(sv->store, buf_str(&a.session), buf_str(&a.text), err);
-    if (st == status_ok) {
-        sstore_server_bump(sv, STR(""));
-        buf_put(result, SV_NULL);
-    }
+    sstore_ask(sv->store, buf_str(&a.session), buf_str(&a.text));
+    sstore_server_bump(sv, STR(""));
+    buf_put(result, SV_NULL);
     decl_drop(&sproto_ask_request_decl, &a);
-    return st;
+    return status_ok;
 }
 
 STATUS static enum status sv_conversation(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
@@ -402,12 +398,12 @@ STATUS static enum status sv_save(struct sstore_server *sv, str params, struct b
     buf_init(&bytes, alloc_heap());
     enum status st = status_ok;
     if (r.state.some) st = sproto_bytes_decode(buf_str(&r.state.value), &bytes, err);
-    str state = buf_str(&bytes);
-    bool saved = false;
-    if (st == status_ok) {
-        st = sstore_save(sv->store, buf_str(&r.id), r.version, r.state.some ? &state : nullptr, &saved, err);
+    if (st == status_ok && !r.state.some) {
+        error_set(err, "a conversation's save needs its state");
+        st = status_failed;
     }
     if (st == status_ok) {
+        bool saved = sstore_save(sv->store, buf_str(&r.id), r.version, buf_str(&bytes));
         if (saved) sv_changed(sv);
         sv_json_bool(saved, result);
     }
@@ -437,14 +433,10 @@ STATUS static enum status sv_wait(struct sstore_server *sv, str params, struct b
 STATUS static enum status sv_account(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
     struct sproto_account_reading r = {0};
     if (SV_DECODE(sproto_account_reading, &r) != status_ok) return status_failed;
-    bool kept = false;
-    enum status st = sstore_set_account(sv->store, &r, &kept, err);
-    if (st == status_ok) {
-        if (kept) sv_changed(sv);
-        buf_put(result, SV_NULL);
-    }
+    if (sstore_set_account(sv->store, &r)) sv_changed(sv);
+    buf_put(result, SV_NULL);
     decl_drop(&sproto_account_reading_decl, &r);
-    return st;
+    return status_ok;
 }
 
 STATUS static enum status sv_account_reading(struct sstore_server *sv, str params, struct buf *result,

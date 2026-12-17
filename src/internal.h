@@ -1,11 +1,10 @@
-// What the store's files share (store.c, api.c, import.c, mem.c): the records in memory, the
-// sorted lists they are kept in, and SQLite's statements in the Go driver's words.
+// What the store's files share (store.c, api.c, land.c, kept.c, mem.c): the records in memory and the
+// sorted lists they are kept in.
 #ifndef SSTORE_INTERNAL_H
 #define SSTORE_INTERNAL_H
 
 #include "../include/sstore.h"
 #include <platform.h>
-#include <sqlite_world.h>
 #include <string.h>
 
 // ---- sorted lists (mem.c)
@@ -104,11 +103,19 @@ struct sstore_approval_rec {
     struct sstore_decision decision;
 };
 
-// The state in memory and the database, under the store's lock.
+// A line waiting for a session (strip's ask).
+struct sstore_ask_rec {
+    int64_t id;
+    struct buf session;
+    struct buf text;
+};
+
+// The state, under the store's lock.
 struct sstore_store {
     struct platform_mutex lock;
     struct allocator *a;
-    sqlite3 *db;
+    void (*moved)(void *context); // sstore_on_moved's
+    void *moved_context;
     struct {
         struct allocator *a;
         struct sstore_keyed_row *items;
@@ -148,11 +155,57 @@ struct sstore_store {
         size_t len;
         size_t cap;
     } approvals;
+    struct {
+        struct allocator *a;
+        struct sstore_ask_rec *items;
+        size_t len;
+        size_t cap;
+    } asks;
+    int64_t last_ask;
+    struct sstore_ticket_records tickets; // by key
+    struct sstore_runs runs;
+    int64_t runs_from; // runs first seen since are whole
+    bool has_cursor;
+    struct sstore_cursor cursor;
 };
+
+// ---- a session's own part, as its window keeps it (kept.c)
+
+#define SSTORE_KEPT_PR(X)                                                                                              \
+    X(record(sproto_note), note, "note")                                                                               \
+    X(bool, owned, "owned", .flags = DECL_OMIT_EMPTY)                                                                  \
+    X(bool, land, "land", .flags = DECL_OMIT_EMPTY)                                                                    \
+    X(i64, handed, "handed", .flags = DECL_OMIT_EMPTY)                                                                 \
+    X(bool, continues, "continues", .flags = DECL_OMIT_EMPTY)                                                          \
+    X(bool, told, "told", .flags = DECL_OMIT_EMPTY)                                                                    \
+    X(string, problem, "problem", .flags = DECL_OMIT_EMPTY)                                                            \
+    X(string, problem_head, "problemHead", .flags = DECL_OMIT_EMPTY)                                                   \
+    X(bool, waits, "waits", .flags = DECL_OMIT_EMPTY)                                                                  \
+    X(string, heard, "heard", .flags = DECL_OMIT_EMPTY)                                                                \
+    X(bool, delivered, "delivered", .flags = DECL_OMIT_EMPTY)                                                          \
+    X(bool, quiet, "quiet", .flags = DECL_OMIT_EMPTY)
+DECL_RECORD(sstore_kept_pr, SSTORE_KEPT_PR);
+
+#define SSTORE_KEPT_GRANT(X)                                                                                           \
+    X(record(sstore_approval), approval, "approval")                                                                   \
+    X(i64, filed, "filed")                                                                                             \
+    X(record(sstore_decision), decision, "decision")
+DECL_RECORD(sstore_kept_grant, SSTORE_KEPT_GRANT);
+
+// version and state are the conversation's, history its PRs' changes, asks the lines waiting for it.
+#define SSTORE_KEPT(X)                                                                                                 \
+    X(i64, version, "version", .flags = DECL_OMIT_EMPTY)                                                               \
+    X(string, state, "state", .flags = DECL_OMIT_EMPTY)                                                                \
+    X(list(record(sproto_note)), history, "history", .flags = DECL_OMIT_EMPTY)                                         \
+    X(list(record(sstore_kept_pr)), prs, "prs", .flags = DECL_OMIT_EMPTY)                                              \
+    X(list(string), asks, "asks", .flags = DECL_OMIT_EMPTY)                                                            \
+    X(list(record(sstore_kept_grant)), grants, "grants", .flags = DECL_OMIT_EMPTY)
+DECL_RECORD(sstore_kept, SSTORE_KEPT);
 
 void sstore_row_drop(struct sstore_row *r);
 void sstore_row_copy(const struct sstore_row *src, struct sstore_row *dst, struct allocator *a);
 void sstore_pairs_drop(struct sstore_pairs *p);
+void sstore_pairs_remove(struct sstore_pairs *p, str key);
 // value at key, nullptr for none; sets key's value; whether key is there.
 const struct buf *sstore_pairs_get(const struct sstore_pairs *p, str key);
 void sstore_pairs_set(struct sstore_pairs *p, str key, str value);
@@ -195,78 +248,25 @@ void sstore_remember(struct sstore_store *s, str session, const struct sproto_no
 // The stages column's fields of a note, the same in two notes.
 bool sstore_stages_equal(const struct sproto_note *x, const struct sproto_note *y);
 
-// Writes through to the database.
-STATUS enum status sstore_write_row(sqlite3 *db, const struct sstore_row *r, struct error *err);
-STATUS enum status sstore_write_link(sqlite3 *db, str key, str session, str pane, struct error *err);
-STATUS enum status sstore_write_history(sqlite3 *db, str session, const struct sproto_note *n, struct error *err);
-STATUS enum status sstore_trim_history(sqlite3 *db, str session, struct error *err);
-STATUS enum status sstore_write_timings(sqlite3 *db, const struct sproto_timing *times, size_t count, struct error *err);
-STATUS enum status sstore_write_owner(sqlite3 *db, str key, str session, struct error *err);
-STATUS enum status sstore_write_landing(const struct sstore_store *s, const struct sstore_row *r, struct error *err);
-STATUS enum status sstore_write_delivery(const struct sstore_store *s, const struct sstore_row *r, struct error *err);
+// Says a session's own part changed (sstore_on_moved); the records' ends.
+void sstore_moved(struct sstore_store *s);
+void sstore_approval_rec_drop(struct sstore_approval_rec *r);
+void sstore_ask_drop(struct sstore_ask_rec *a);
 
 // Marks the row at key for landing, the last in line, if it isn't already; takes it for session if
-// nobody owns it (*took); records whether its owner goes on once it lands; has session continue
-// on each PR it owns still in flight.
-STATUS enum status sstore_mark(struct sstore_store *s, str key, struct error *err);
-STATUS enum status sstore_claim(struct sstore_store *s, str key, str session, bool *took, struct error *err);
-STATUS enum status sstore_set_continue(struct sstore_store *s, str key, bool on, struct error *err);
-STATUS enum status sstore_continue_in_flight(struct sstore_store *s, str session, struct error *err);
+// nobody owns it, saying whether it did; records whether its owner goes on once it lands.
+void sstore_mark(struct sstore_store *s, str key);
+bool sstore_claim(struct sstore_store *s, str key, str session);
+void sstore_set_continue(struct sstore_store *s, str key, bool on);
 bool sstore_owns_in_flight(const struct sstore_store *s, str session);
 // What a session hears of a PR that has no more to do: delivered, or closed without landing.
 void sstore_finished(const struct sstore_store *s, const struct sstore_row *r, struct buf *out);
-STATUS enum status sstore_add_ticket_record(const struct sstore_store *s, const struct sstore_row *r, bool keep_open,
-                                        struct error *err);
-// Everything waiting for session, joined by blank lines, and the newest one's id; 0 for none.
-STATUS enum status sstore_asks(const struct sstore_store *s, str session, struct buf *text, int64_t *last, struct error *err);
+void sstore_add_ticket_record(struct sstore_store *s, const struct sstore_row *r, bool keep_open);
+// Everything waiting for session, joined by blank lines, into text, and the newest one's id; 0 for none.
+int64_t sstore_asks(const struct sstore_store *s, str session, struct buf *text);
 
 // Now, in Unix seconds and nanoseconds, as gotime's Time::now had it.
 int64_t sstore_now_nanos(void);
-
-// ---- SQLite in the Go driver's words
-
-// One statement parameter: text, an integer, a blob (a null pointer with length 0 still a blob of
-// none), or NULL.
-enum sstore_arg_kind : uint8_t {
-    sstore_arg_text,
-    sstore_arg_int,
-    sstore_arg_blob,
-    sstore_arg_null,
-};
-struct sstore_arg {
-    enum sstore_arg_kind kind;
-    int64_t i;
-    str s;
-};
-#define SSTORE_TEXT(x) ((struct sstore_arg){.kind = sstore_arg_text, .s = (x)})
-#define SSTORE_INT(x) ((struct sstore_arg){.kind = sstore_arg_int, .i = (int64_t)(x)})
-#define SSTORE_BLOB(x) ((struct sstore_arg){.kind = sstore_arg_blob, .s = (x)})
-#define SSTORE_NULL ((struct sstore_arg){.kind = sstore_arg_null})
-#define SSTORE_ARGS(...)                                                                                               \
-    (const struct sstore_arg[]){__VA_ARGS__}, sizeof((const struct sstore_arg[]){__VA_ARGS__}) / sizeof(struct sstore_arg)
-
-// SQLite's failure as the Go's driver, modernc.org/sqlite, words it: SQLite's text for the code,
-// then its message for the statement when that says more, then the code ("constraint failed: NOT
-// NULL constraint failed: account.reading (1299)").
-void sstore_sql_error(sqlite3 *db, struct error *err);
-// Runs one statement with args; runs a batch of statements with none.
-STATUS enum status sstore_exec(sqlite3 *db, const char *sql, const struct sstore_arg *args, size_t count, struct error *err);
-STATUS enum status sstore_batch(sqlite3 *db, const char *sql, struct error *err);
-// Prepares a query with args (finish it with sqlite3_finalize); steps it, *row whether one came.
-STATUS enum status sstore_query(sqlite3 *db, const char *sql, const struct sstore_arg *args, size_t count,
-                            sqlite3_stmt **out, struct error *err);
-STATUS enum status sstore_step(sqlite3 *db, sqlite3_stmt *st, bool *row, struct error *err);
-// A query's one integer (COUNT(*) and the like).
-STATUS enum status sstore_count(sqlite3 *db, const char *sql, const struct sstore_arg *args, size_t count, int64_t *out,
-                            struct error *err);
-// A column's text or blob bytes appended to out (an integer as its digits, NULL as none), its
-// integer, its 0 or 1.
-void sstore_column(sqlite3_stmt *st, int i, struct buf *out);
-int64_t sstore_column_int(sqlite3_stmt *st, int i);
-// A transaction: begun, committed, rolled back (after a failure, whose err it keeps).
-STATUS enum status sstore_begin(sqlite3 *db, struct error *err);
-STATUS enum status sstore_commit(sqlite3 *db, struct error *err);
-void sstore_rollback(sqlite3 *db);
 
 // JSON as Go's json.Marshal writes it, through decl; a list as Go writes a nil slice: null when
 // empty.

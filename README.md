@@ -1,6 +1,6 @@
 # strip-store
 
-strip-owner's side of the strip's data: the SQLite store of which conversation holds which
+strip-owner's side of the strip's data, in memory: which conversation holds which
 pull request and how each lands and is delivered, its work packages, approvals, runs and
 timings, and the server that answers [strip-protocol](https://forgejo.romaine.life/ix/strip-protocol)'s
 `sproto_call` in ix's one process.
@@ -11,11 +11,11 @@ ORD-129), the world component `ix/strip-store`, prefix `sstore_`, its API in
 package before it went with [ORD-50](https://openproject.home.romaine.life/wp/ORD-50) (v0.1.30
 is the last tag with it).
 
-- `sstore_open` and `sstore_close`: the records on disk. strip-owner keeps them in `state.db`
-  in the strip's state folder, opened as the Rust and the Go did (WAL, synchronous NORMAL, a
-  busy timeout of 5 s, the same tables, migrations and JSON in them), so any of the three opens
-  the others' `state.db`. The records, timings, readings, cursors, ticket records, the landing
-  and the import are the rest of the `sstore_` calls on a `struct sstore_store`.
+- `sstore_new` and `sstore_free`: a store, which starts empty and is in memory alone. The records,
+  timings, readings, ticket records and the landing are the rest of the `sstore_` calls on a
+  `struct sstore_store`.
+- `sstore_keep`, `sstore_take` and `sstore_end`: a session's own part as one text for its window to
+  keep, put back from it, and dropped once the window has closed.
 - `sstore_server_new` and `struct sstore_server`: answers each request
   (`sstore_server_dispatch`), holds (`sstore_server_hold`, the held block of
   `sstore_server_waiting_on`), waits (`sstore_server_wait`) and pr-wake hooks (`sstore_server_wake`,
@@ -29,9 +29,7 @@ methods and their JSON are the Rust's and the Go's.
 
 It sits on [ix/base](https://forgejo.romaine.life/ix/base),
 [ix/decl](https://forgejo.romaine.life/ix/decl), strip-protocol,
-[ix/platform](https://forgejo.romaine.life/ix/platform) (files, locks and the clock), sqlite.org's own amalgamation, the world's one SQLite, and
-[ix/sqlite-world](https://forgejo.romaine.life/ix/sqlite-world), which gives SQLite ix/base's heap,
-all named in `uses`.
+[ix/platform](https://forgejo.romaine.life/ix/platform) (locks and the clock), all named in `uses`.
 
 ## The layout
 
@@ -39,7 +37,7 @@ all named in `uses`.
 |---|---|
 | `include/sstore.h` | the interface |
 | `src/*.c` | the component, compiled as one unit; `src/internal.h` is what its files share |
-| `src/store.c`, `src/land.c`, `src/import.c` | the records, the landing and the import |
+| `src/store.c`, `src/land.c`, `src/kept.c` | the records, the landing, and a session's own part |
 | `src/server.c` | the server |
 | `test/*.c` | the Rust's tests, ported; each a program |
 | `uses` | the components it builds against |
