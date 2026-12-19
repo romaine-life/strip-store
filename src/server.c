@@ -186,7 +186,6 @@ static bool sv_past(void *context) {
 
 // Waits up to ms for w through ix/retry, woken by each bump and the end: none is a look alone.
 static void sv_wait_past(struct sv_waiting *w, uint64_t ms) {
-    if (sv_past(w) || ms == 0) return;
     if (ms > UINT64_MAX / 4) ms = UINT64_MAX / 4; // far past any wait, short of the clock's end
     struct error err;
     (void)retry_ready_wait(w->sv->ready, STR("the strip's news"), ms, nullptr, sv_past, w, &err);
