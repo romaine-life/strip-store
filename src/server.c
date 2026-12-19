@@ -1,6 +1,7 @@
 // The server that answers strip-protocol's call: the Go's server.go, hold.go, holdpost.go and
 // wakehook.go, as server.rs carried them.
 #include "internal.h"
+#include <retry.h>
 
 // ---- the server's state
 
@@ -29,7 +30,7 @@ struct sstore_server {
     struct sstore_store *store;
     struct sstore_hooks hooks;
     struct platform_mutex mu;
-    struct platform_cond bumped;
+    struct retry_ready *ready; // told at each bump and the end
     struct {
         struct allocator *a;
         struct sv_seq *items;
@@ -59,7 +60,7 @@ void sstore_server_new(struct sstore_store *store, const struct sstore_hooks *ho
     *sv = (struct sstore_server){.store = store};
     if (hooks != nullptr) sv->hooks = *hooks;
     platform_mutex_init(&sv->mu);
-    platform_cond_init(&sv->bumped);
+    sv->ready = retry_ready_new();
     *out = sv;
 }
 
@@ -78,7 +79,7 @@ void sstore_server_free(struct sstore_server *sv) {
     if (sv->seqs.items != nullptr) ALLOC_DROP(sv->seqs.a, sv->seqs.items, sv->seqs.cap);
     if (sv->holds.items != nullptr) ALLOC_DROP(sv->holds.a, sv->holds.items, sv->holds.cap);
     if (sv->wakes.items != nullptr) ALLOC_DROP(sv->wakes.a, sv->wakes.items, sv->wakes.cap);
-    platform_cond_finish(&sv->bumped);
+    retry_ready_free(sv->ready);
     platform_mutex_finish(&sv->mu);
     ALLOC_DROP(alloc_heap(), sv, 1);
 }
@@ -136,8 +137,8 @@ static uint64_t sv_seq(struct sstore_server *sv, str repo) {
 void sstore_server_end(struct sstore_server *sv) {
     platform_mutex_lock(&sv->mu);
     sv->ended = true;
-    platform_cond_broadcast(&sv->bumped);
     platform_mutex_unlock(&sv->mu);
+    retry_ready_tell(sv->ready);
 }
 
 void sstore_server_bump(struct sstore_server *sv, str repo) {
@@ -155,8 +156,8 @@ void sstore_server_bump(struct sstore_server *sv, str repo) {
         sv->seqs.items[at].n++;
     }
     sv->moved++;
-    platform_cond_broadcast(&sv->bumped);
     platform_mutex_unlock(&sv->mu);
+    retry_ready_tell(sv->ready);
 }
 
 uint64_t sstore_server_mark(struct sstore_server *sv, str repo) {
@@ -166,29 +167,39 @@ uint64_t sstore_server_mark(struct sstore_server *sv, str repo) {
     return n;
 }
 
-// Waits on bumped until moved passes moved or deadline (on the monotonic clock, in ms) comes.
-static void sv_wait_past(struct sstore_server *sv, uint64_t moved, uint64_t deadline) {
-    while (sv->moved == moved && !sv->ended) {
-        uint64_t now = platform_timer_ms();
-        if (now >= deadline) return;
-        (void)platform_cond_wait_ms(&sv->bumped, &sv->mu, deadline - now);
-    }
+// What a wait waits for: repo's count past seq (repo.ptr nullptr: the bumps past moved), or the end.
+struct sv_waiting {
+    struct sstore_server *sv;
+    str repo;
+    uint64_t seq;
+    uint64_t now; // the count as last looked at
+};
+
+static bool sv_past(void *context) {
+    struct sv_waiting *w = context;
+    platform_mutex_lock(&w->sv->mu);
+    w->now = w->repo.ptr != nullptr ? sv_seq(w->sv, w->repo) : w->sv->moved;
+    bool past = w->now != w->seq || w->sv->ended;
+    platform_mutex_unlock(&w->sv->mu);
+    return past;
+}
+
+// Waits up to ms for w through ix/retry, woken by each bump and the end: none is a look alone.
+static void sv_wait_past(struct sv_waiting *w, uint64_t ms) {
+    if (sv_past(w) || ms == 0) return;
+    if (ms > UINT64_MAX / 4) ms = UINT64_MAX / 4; // far past any wait, short of the clock's end
+    struct error err;
+    (void)retry_ready_wait(w->sv->ready, STR("the strip's news"), ms, nullptr, sv_past, w, &err);
 }
 
 uint64_t sstore_server_wait(struct sstore_server *sv, const struct sproto_wait_request *w) {
     uint64_t seconds = w->seconds > 0 ? (uint64_t)w->seconds : 0;
     if (seconds > UINT64_MAX / 2000) seconds = UINT64_MAX / 2000;
-    uint64_t deadline = platform_timer_ms() + seconds * 1000;
     str repo = buf_str(&w->repo);
-    platform_mutex_lock(&sv->mu);
-    uint64_t now = 0;
-    for (;;) {
-        now = sv_seq(sv, repo);
-        if (now != w->seq || sv->ended || platform_timer_ms() >= deadline) break;
-        sv_wait_past(sv, sv->moved, deadline);
-    }
-    platform_mutex_unlock(&sv->mu);
-    return now;
+    if (repo.ptr == nullptr) repo = STR("");
+    struct sv_waiting waiting = {.sv = sv, .repo = repo, .seq = w->seq};
+    sv_wait_past(&waiting, seconds * 1000);
+    return waiting.now;
 }
 
 uint64_t sstore_server_moved(struct sstore_server *sv) {
@@ -199,11 +210,9 @@ uint64_t sstore_server_moved(struct sstore_server *sv) {
 }
 
 bool sstore_server_wait_moved(struct sstore_server *sv, uint64_t moved, uint64_t ms) {
-    platform_mutex_lock(&sv->mu);
-    sv_wait_past(sv, moved, platform_timer_ms() + ms);
-    bool past = sv->moved != moved;
-    platform_mutex_unlock(&sv->mu);
-    return past;
+    struct sv_waiting waiting = {.sv = sv, .seq = moved};
+    sv_wait_past(&waiting, ms);
+    return waiting.now != moved;
 }
 
 // ---- the hooks, with the Go zero Server's behaviour for one not set

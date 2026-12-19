@@ -1,10 +1,13 @@
 # What strip-store builds against (pipeline-templates suites/c/uses.mjs): a world component as
 # <owner/repo>, an outside library by its name on the world's list (ix/ix release/outside.pin).
+# Go's %q reads UTF-8 through utf8.h.
 ix/base
 # The records' JSON, read and written as Go's encoding/json did through gojson.
 ix/decl
 # The strip's records: notes, deliveries, timings, readings, and the posts a session hears.
 ix/strip-protocol
+# The server's waits for news, woken by each bump and the end.
+ix/retry
 # The store's lock and the clock.
 ix/platform
 # platform's headers name logline's levels in their log calls.

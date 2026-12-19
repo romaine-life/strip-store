@@ -27,7 +27,7 @@ is the last tag with it).
 Only strip-owner uses it, and strip's tests; every other program needs only strip-protocol. The
 methods and their JSON are the Rust's and the Go's.
 
-It sits on [ix/base](https://forgejo.romaine.life/ix/base),
+It sits on [ix/base](https://forgejo.romaine.life/ix/base), [ix/retry](https://forgejo.romaine.life/ix/retry),
 [ix/decl](https://forgejo.romaine.life/ix/decl), strip-protocol,
 [ix/platform](https://forgejo.romaine.life/ix/platform) (locks and the clock), all named in `uses`.
 
@@ -50,9 +50,11 @@ runs `test/` under the sanitizers. The tests use temporary folders of their own;
 the live store. Every wait in them is bounded, so a server that never answers fails
 the test rather than hanging it.
 
-Two Go behaviours are kept: a save with no state and an account reading with none are SQL
-NULLs the store's columns refuse, in the Go driver's words; a saved state whose `cleared` is
-`null` keeps it `null`. One Go bug is kept on purpose, since strip-owners of each language
-share one database ([RLSS-1](https://openproject.home.romaine.life/wp/RLSS-1)): recording a
-PR's state drops, in memory, the commit its problem was found on, until the store is next
-opened.
+Kept from the Go: a save with no state is refused; a saved state whose `cleared` is `null`
+keeps it `null`; and recording a PR's state drops the commit its problem was found on, as the
+Go's row literal did. It keeps nothing on disk: no database, file or save of its own (SQLite went
+in 2022b59); a session's own part lives in its window's save, through `sstore_keep` and `sstore_take`.
+
+Its UTF-8 (Go's `%q`) is ix/base's `utf8_decode`, and the server's waits (`wait`,
+`sstore_server_wait_moved`) are ix/retry's `retry_ready_wait`, told at each bump and at
+`sstore_server_end`.

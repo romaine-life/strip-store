@@ -296,3 +296,30 @@ TEST(a_saved_state_reads_back_as_it_was_sent) {
     sstore_server_free(sv);
     opened_drop(&o);
 }
+
+// An unknown method is named as Go's %q names it: escapes, a bad byte as \x, a hidden rune as \u,
+// and the rest (U+FFFD written out too) as it is.
+TEST(an_unknown_method_is_quoted_as_go_quotes_it) {
+    struct buf q = fresh();
+    sstore_go_quote(STR("a\"\\\n\x01\x7f\xff\xc3\xa9\xef\xbf\xbd\xe2\x80\x8b\xed\xa0\x80\xe2\x80"), &q);
+    EXPECT_STR_EQ(B(q), STR("\"a\\\"\\\\\\n\\x01\\x7f\\xff\xc3\xa9\xef\xbf\xbd\\u200b\\xed\\xa0\\x80\\xe2\\x80\""));
+    buf_drop(&q);
+}
+
+// A wait with no time left, or with news already, only looks.
+TEST(a_wait_with_no_time_only_looks) {
+    struct opened o = open_store();
+    struct sstore_server *sv;
+    sstore_server_new(o.s, nullptr, &sv);
+    uint64_t mark = sstore_server_mark(sv, STR("o/r"));
+    uint64_t start = platform_timer_ms();
+    EXPECT_EQ(wait_for(sv, mark, 0), mark);
+    uint64_t moved = sstore_server_moved(sv);
+    EXPECT(!sstore_server_wait_moved(sv, moved, 0));
+    sstore_server_bump(sv, STR("o/r"));
+    EXPECT(wait_for(sv, mark, 30) != mark);
+    EXPECT(sstore_server_wait_moved(sv, moved, 30000));
+    CHECK(platform_timer_ms() - start < 2000);
+    sstore_server_free(sv);
+    opened_drop(&o);
+}

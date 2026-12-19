@@ -1,5 +1,5 @@
-// What the tests share (the Rust's tests/mod.rs): a temp folder of their own, a store on a database
-// in it, and the records they make.
+// What the tests share (the Rust's tests/mod.rs): a temp folder of their own, a store in memory, and
+// the records they make.
 #ifndef SSTORE_TEST_SUPPORT_H
 #define SSTORE_TEST_SUPPORT_H
 

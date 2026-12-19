@@ -1,35 +1,6 @@
 // Go's %q, as its errors quote what they name.
 #include "internal.h"
-
-// The code point at the front of s and its length in bytes; a byte that doesn't begin one is
-// itself with *len 1 and *valid false.
-static uint32_t quote_rune(str s, size_t *len, bool *valid) {
-    const unsigned char *p = (const unsigned char *)s.ptr;
-    *valid = true;
-    *len = 1;
-    uint32_t c = p[0];
-    if (c < 0x80) return c;
-    size_t n = c >= 0xF0 && c <= 0xF4 ? 4 : c >= 0xE0 ? 3 : c >= 0xC2 && c < 0xE0 ? 2 : 0;
-    if (n == 0 || n > s.len) {
-        *valid = false;
-        return c;
-    }
-    uint32_t r = c & (n == 2 ? 0x1Fu : n == 3 ? 0x0Fu : 0x07u);
-    for (size_t i = 1; i < n; i++) {
-        if ((p[i] & 0xC0u) != 0x80u) {
-            *valid = false;
-            return c;
-        }
-        r = (r << 6) | (p[i] & 0x3Fu);
-    }
-    uint32_t least = n == 2 ? 0x80u : n == 3 ? 0x800u : 0x10000u;
-    if (r < least || r > 0x10FFFFu || (r >= 0xD800u && r <= 0xDFFFu)) {
-        *valid = false;
-        return c;
-    }
-    *len = n;
-    return r;
-}
+#include <base/utf8.h>
 
 // The escape Go's %q names c by, "" for none.
 static str quote_named(uint32_t c) {
@@ -62,8 +33,10 @@ void sstore_go_quote(str s, struct buf *out) {
     size_t i = 0;
     while (i < s.len) {
         size_t n = 0;
-        bool valid = false;
-        uint32_t c = quote_rune(str_slice(s, i, s.len - i), &n, &valid);
+        uint32_t c = utf8_decode(s, i, &n);
+        // A byte that starts nothing well-formed is itself, 1 wide (U+FFFD written out is 3).
+        bool valid = c != UTF8_REPLACEMENT || n != 1;
+        if (!valid) c = (unsigned char)s.ptr[i];
         str named = valid ? quote_named(c) : STR("");
         if (named.len > 0) {
             buf_put(out, named);
