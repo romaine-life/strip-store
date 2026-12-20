@@ -6,9 +6,9 @@ static bool save(struct sstore_store *s, const char *id, int64_t version, const 
     return sstore_save(s, str_from(id), version, str_from(state));
 }
 
-static struct sproto_conversation conversation(struct sstore_store *s, const char *id, const char *session) {
+static struct sproto_conversation conversation(struct sstore_store *s, const char *id) {
     struct sproto_conversation c;
-    sstore_conversation(s, str_from(id), str_from(session), alloc_heap(), &c);
+    sstore_conversation(s, str_from(id), alloc_heap(), &c);
     return c;
 }
 
@@ -20,23 +20,11 @@ static struct buf state_of(const struct sproto_conversation *c) {
     return out;
 }
 
-static size_t prs_len(const struct sproto_conversation *c) {
-    return c->prs.some ? c->prs.value.len : 0;
-}
-
-static size_t history_len(const struct sproto_conversation *c) {
-    return c->history.some ? c->history.value.len : 0;
-}
-
 // What a session's window keeps, given back to a store that starts empty: nothing of the session's is
-// lost, a PR it can't know the state of is to be read, and giving it again says the same.
+// lost, and giving it again says the same; once the window closes, the session's part goes.
 TEST(a_session_is_given_back_whole) {
     struct opened o = open_store();
     struct error err;
-    note(o.s, pr("one", "awaiting", 10));
-    struct sproto_note n = pr("one", "awaiting", 10);
-    sstore_hand(o.s, &n);
-    CHECK(sstore_trouble(o.s, &n, STR("CI failed"), STR("abc")));
     CHECK(sstore_save(o.s, STR("claude-one"), 0, STR("{\"focus\":{\"team\":\"x\"}}")));
     sstore_ask(o.s, STR("one"), STR("look again"));
     struct buf kept = fresh();
@@ -48,82 +36,20 @@ TEST(a_session_is_given_back_whole) {
     struct buf again = fresh();
     sstore_keep(o.s, STR("one"), &again);
     EXPECT_STR_EQ(B(again), B(kept));
-    struct sstore_open_prs open;
-    sstore_unfinished(o.s, alloc_heap(), &open);
-    CHECK_EQ(open.len, 1);
-    EXPECT(open.items[0].stale);
-    sstore_open_prs_drop(&open);
+    struct sstore_tell t;
+    CHECK(sstore_next(o.s, STR("one"), alloc_heap(), &t));
+    EXPECT_STR_EQ(B(t.text), STR("look again"));
+    EXPECT(sstore_told(o.s, &t));
+    sstore_tell_drop(&t);
+    EXPECT(!sstore_next(o.s, STR("one"), alloc_heap(), &t));
 
-    // The window closes: only the PR handed over stays, to its end.
     sstore_end(o.s, STR("one"));
-    struct sproto_conversation c = conversation(o.s, "claude-one", "one");
+    struct sproto_conversation c = conversation(o.s, "claude-one");
     EXPECT_EQ(c.version, 0);
-    EXPECT_EQ(prs_len(&c), 0);
-    EXPECT_EQ(history_len(&c), 0);
+    EXPECT(!c.state.some);
     decl_drop(&sproto_conversation_decl, &c);
-    EXPECT(sstore_landing(o.s, &n));
-    decl_drop(&sproto_note_decl, &n);
     buf_drop(&kept);
     buf_drop(&again);
-    opened_drop(&o);
-}
-
-TEST(a_second_session_takes_the_pr_from_nobody) {
-    struct opened o = open_store();
-    note(o.s, pr("one", "awaiting", 10));
-    note(o.s, pr("two", "awaiting", 20));
-    struct sproto_conversation c = conversation(o.s, "claude-one", "one");
-    EXPECT_EQ(prs_len(&c), 1);
-    decl_drop(&sproto_conversation_decl, &c);
-    c = conversation(o.s, "claude-two", "two");
-    EXPECT_EQ(prs_len(&c), 1);
-    EXPECT_EQ(history_len(&c), 1);
-    decl_drop(&sproto_conversation_decl, &c);
-    opened_drop(&o);
-}
-
-TEST(a_read_with_no_session_links_nobody_and_keeps_a_dismissal_dismissed) {
-    struct opened o = open_store();
-    note(o.s, pr("one", "awaiting", 10));
-    EXPECT(!note(o.s, pr("", "awaiting", 20)));
-    struct sproto_conversation c = conversation(o.s, "claude-one", "one");
-    CHECK_EQ(prs_len(&c), 1);
-    EXPECT_EQ(c.prs.value.items[0].updated, 10);
-    decl_drop(&sproto_conversation_decl, &c);
-    struct sstore_open_prs open;
-    sstore_unfinished(o.s, alloc_heap(), &open);
-    CHECK_EQ(open.len, 1);
-    EXPECT_EQ(open.items[0].sessions.len, 1);
-    sstore_open_prs_drop(&open);
-    EXPECT(note(o.s, pr("", "merged", 30))); // a real change reported none
-    c = conversation(o.s, "claude-one", "one");
-    CHECK_EQ(prs_len(&c), 1);
-    CHECK_EQ(history_len(&c), 2);
-    EXPECT_STR_EQ(B(c.prs.value.items[0].state), STR("merged"));
-    EXPECT_EQ(c.prs.value.items[0].updated, 10);
-    EXPECT_EQ(c.history.value.items[1].updated, 30);
-    decl_drop(&sproto_conversation_decl, &c);
-    sstore_unfinished(o.s, alloc_heap(), &open);
-    EXPECT_EQ(open.len, 0); // a merged PR is still listed as open
-    sstore_open_prs_drop(&open);
-    opened_drop(&o);
-}
-
-TEST(history_is_bounded) {
-    struct opened o = open_store();
-    size_t kept = SSTORE_HISTORY_KEPT;
-    for (size_t i = 0; i < kept + 5; i++) {
-        struct sproto_note n = pr("one", "awaiting", (int64_t)i);
-        buf_clear(&n.detail);
-        for (size_t k = 0; k < i % 7; k++) {
-            buf_put_byte(&n.detail, 'x');
-        }
-        buf_put_byte(&n.detail, (char)('a' + i % 26));
-        note(o.s, n);
-    }
-    struct sproto_conversation c = conversation(o.s, "c", "one");
-    EXPECT_EQ(history_len(&c), kept);
-    decl_drop(&sproto_conversation_decl, &c);
     opened_drop(&o);
 }
 
@@ -134,107 +60,19 @@ TEST(save_refuses_a_stale_version) {
     opened_drop(&o);
 }
 
-
-
-
-// A release record goes on a work package without claude-harness's layout marks (the Go's
-// `(?m)^<!--.*-->\n?`), trimmed.
-TEST(a_ticket_text_drops_the_layout_marks) {
-    struct buf out = fresh();
-    sstore_ticket_text(STR("<!-- a -->\nkept <!-- not -->\n<!-- b --> after\n<!-- c -->"), &out);
-    EXPECT_STR_EQ(B(out), STR("kept <!-- not -->\n after"));
-    buf_drop(&out);
-}
-
-// What a wait on o/r hears.
-struct waiter {
-    struct sstore_server *sv;
-    uint64_t mark;
-    struct platform_queue *got;
-};
-
-static uint64_t wait_for(struct sstore_server *sv, uint64_t seq, int64_t seconds) {
-    struct sproto_wait_request r = {.repo = fresh(), .seq = seq, .seconds = seconds};
-    buf_put(&r.repo, STR("o/r"));
-    uint64_t n = sstore_server_wait(sv, &r);
-    decl_drop(&sproto_wait_request_decl, &r);
-    return n;
-}
-
-static void wait_run(void *arg) {
-    struct waiter *w = arg;
-    uint64_t n = wait_for(w->sv, w->mark, 30);
-    (void)platform_queue_send(w->got, &n);
-}
-
-TEST(wait_wakes_on_news_and_not_on_another_repo) {
-    struct opened o = open_store();
-    struct sstore_server *sv;
-    sstore_server_new(o.s, nullptr, &sv);
-    struct waiter w = {
-        .sv = sv, .mark = sstore_server_mark(sv, STR("o/r")), .got = platform_queue_new(alloc_heap(), sizeof(uint64_t))};
-    struct platform_thread *t;
-    struct error err;
-    must(platform_thread_start(wait_run, &w, 0, "wait", &t, &err), &err);
-    sstore_server_bump(sv, STR("o/other"));
-    uint64_t got = 0;
-    EXPECT(platform_queue_recv_ms(w.got, &got, 50) == platform_recv_timeout);
-    sstore_server_bump(sv, STR("o/r"));
-    CHECK(platform_queue_recv_ms(w.got, &got, 5000) == platform_recv_got);
-    platform_thread_join(t);
-    EXPECT(got != w.mark);
-    uint64_t before = sstore_server_mark(sv, STR("o/r"));
-    sstore_server_bump(sv, STR(""));
-    EXPECT(wait_for(sv, before, 30) != before); // a reconnect must wake every wait
-    uint64_t now = sstore_server_mark(sv, STR("o/r"));
-    EXPECT(wait_for(sv, now, 0) == now);
-    platform_queue_unref(w.got);
-    sstore_server_free(sv);
-    opened_drop(&o);
-}
-
 TEST(a_call_reaches_the_owner) {
     struct opened o = open_store();
     struct sstore_server *sv = serving_start(o.s, nullptr);
-    struct buf params = fresh();
-    struct sproto_note n = pr("one", "awaiting", 10);
-    decl_json_write(&sproto_note_decl, &n, decl_json_compact, &params);
-    decl_drop(&sproto_note_decl, &n);
     struct error err;
-    must(sproto_call(STR("note"), B(params), nullptr, nullptr, alloc_heap(), &err), &err);
-    struct sproto_conversation c = {0};
-    must(sproto_call(STR("conversation"), STR("{\"ID\":\"claude-one\",\"Session\":\"one\"}"),
-                     &sproto_conversation_decl, &c, alloc_heap(), &err),
+    must(sproto_call(STR("ask"), STR("{\"session\":\"one\",\"text\":\"look\"}"), nullptr, nullptr, alloc_heap(), &err),
          &err);
-    CHECK(c.prs.some && c.prs.value.len == 1);
-    EXPECT_STR_EQ(B(c.prs.value.items[0].title), STR("T"));
-    decl_drop(&sproto_conversation_decl, &c);
+    struct sstore_tell t;
+    CHECK(sstore_next(o.s, STR("one"), alloc_heap(), &t));
+    EXPECT_STR_EQ(B(t.text), STR("look"));
+    sstore_tell_drop(&t);
     EXPECT(sproto_call(STR("nonsense"), STR("null"), nullptr, nullptr, alloc_heap(), &err) != status_ok);
     EXPECT_CONTAINS(error_text(&err), "nonsense");
-    buf_drop(&params);
     serving_stop(sv);
-    opened_drop(&o);
-}
-
-// A wait on an ended server returns where its repo stands, as one whose owner goes does.
-TEST(a_wait_returns_when_the_server_ends) {
-    struct opened o = open_store();
-    struct sstore_server *sv;
-    sstore_server_new(o.s, nullptr, &sv);
-    struct waiter w = {
-        .sv = sv, .mark = sstore_server_mark(sv, STR("o/r")), .got = platform_queue_new(alloc_heap(), sizeof(uint64_t))};
-    struct platform_thread *t;
-    struct error err;
-    must(platform_thread_start(wait_run, &w, 0, "wait", &t, &err), &err);
-    uint64_t got = 0;
-    EXPECT(platform_queue_recv_ms(w.got, &got, 50) == platform_recv_timeout);
-    sstore_server_end(sv);
-    CHECK(platform_queue_recv_ms(w.got, &got, 5000) == platform_recv_got);
-    EXPECT_EQ(got, w.mark);
-    platform_thread_join(t);
-    EXPECT_EQ(wait_for(sv, w.mark, 30), w.mark);
-    platform_queue_unref(w.got);
-    sstore_server_free(sv);
     opened_drop(&o);
 }
 
@@ -250,7 +88,7 @@ TEST(a_saved_state_reads_back_as_it_was_sent) {
     buf_format(&params, "{\"ID\":\"claude-one\",\"Version\":0,\"State\":\"%.*s\"}", (int)state.len, state.ptr);
     struct buf saved = answer(sv, "save", B(params));
     EXPECT_STR_EQ(B(saved), STR("true"));
-    struct sproto_conversation c = conversation(o.s, "claude-one", "one");
+    struct sproto_conversation c = conversation(o.s, "claude-one");
     struct buf back = state_of(&c);
     EXPECT_STR_EQ(B(back), STR("{\"focus\":{\"team\":\"x\"}}"));
     struct buf result = fresh();
@@ -277,19 +115,19 @@ TEST(an_unknown_method_is_quoted_as_go_quotes_it) {
     buf_drop(&q);
 }
 
-// A wait with no time left, or with news already, only looks.
-TEST(a_wait_with_no_time_only_looks) {
+// A wait for news with no time only looks; a bump is news, and the server's end returns it at once.
+TEST(a_wait_for_news_looks_and_ends) {
     struct opened o = open_store();
     struct sstore_server *sv;
     sstore_server_new(o.s, nullptr, &sv);
-    uint64_t mark = sstore_server_mark(sv, STR("o/r"));
     uint64_t start = platform_timer_ms();
-    EXPECT_EQ(wait_for(sv, mark, 0), mark);
     uint64_t moved = sstore_server_moved(sv);
     EXPECT(!sstore_server_wait_moved(sv, moved, 0));
-    sstore_server_bump(sv, STR("o/r"));
-    EXPECT(wait_for(sv, mark, 30) != mark);
+    sstore_server_bump(sv);
     EXPECT(sstore_server_wait_moved(sv, moved, 30000));
+    moved = sstore_server_moved(sv);
+    sstore_server_end(sv);
+    EXPECT(!sstore_server_wait_moved(sv, moved, 30000));
     CHECK(platform_timer_ms() - start < 2000);
     sstore_server_free(sv);
     opened_drop(&o);

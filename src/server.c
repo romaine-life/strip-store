@@ -1,25 +1,10 @@
-// The server that answers strip-protocol's call: the Go's server.go, hold.go, holdpost.go and
-// wakehook.go, as server.rs carried them.
+// The server that answers strip-protocol's call: the Go's server.go and wakehook.go, as server.rs
+// carried them.
 #include "internal.h"
-
-#include "base/codec.h"
 
 #include <retry.h>
 
 // ---- the server's state
-
-// A repo's count of events.
-struct sv_seq {
-    struct buf key;
-    uint64_t n;
-};
-
-// A hold on a session's window, by its id, which only grows.
-struct sv_hold {
-    uint64_t id;
-    struct buf session;
-    struct buf label;
-};
 
 // A pr-wake hook waiting for the session's next wake, by its id, which only grows: told once, by a
 // wake or a newer hook, or let go.
@@ -34,20 +19,7 @@ struct sstore_server {
     struct sstore_hooks hooks;
     struct platform_mutex mu;
     struct retry_ready *ready; // told at each bump and the end
-    struct {
-        struct allocator *a;
-        struct sv_seq *items;
-        size_t len;
-        size_t cap;
-    } seqs;
-    uint64_t all;
-    struct {
-        struct allocator *a;
-        struct sv_hold *items;
-        size_t len;
-        size_t cap;
-    } holds;
-    uint64_t last_id; // the newest hold's or wake's
+    uint64_t last_id;          // the newest wake's
     struct {
         struct allocator *a;
         struct sv_wake *items;
@@ -69,18 +41,9 @@ void sstore_server_new(struct sstore_store *store, const struct sstore_hooks *ho
 
 void sstore_server_free(struct sstore_server *sv) {
     if (sv == nullptr) return;
-    for (size_t i = 0; i < sv->seqs.len; i++) {
-        buf_drop(&sv->seqs.items[i].key);
-    }
-    for (size_t i = 0; i < sv->holds.len; i++) {
-        buf_drop(&sv->holds.items[i].session);
-        buf_drop(&sv->holds.items[i].label);
-    }
     for (size_t i = 0; i < sv->wakes.len; i++) {
         buf_drop(&sv->wakes.items[i].key);
     }
-    if (sv->seqs.items != nullptr) ALLOC_DROP(sv->seqs.a, sv->seqs.items, sv->seqs.cap);
-    if (sv->holds.items != nullptr) ALLOC_DROP(sv->holds.a, sv->holds.items, sv->holds.cap);
     if (sv->wakes.items != nullptr) ALLOC_DROP(sv->wakes.a, sv->wakes.items, sv->wakes.cap);
     retry_ready_free(sv->ready);
     platform_mutex_finish(&sv->mu);
@@ -114,28 +77,13 @@ STATUS enum status sstore_unmarshal(const struct decl_type *type, str params, vo
     return decl_json_read(type, t, value, alloc_heap(), err);
 }
 
-// v as JSON, appended to out.
-static void sv_json_string(str v, struct buf *out) {
-    struct buf b;
-    buf_init(&b, alloc_heap());
-    buf_put(&b, v);
-    decl_json_write(&decl_string, &b, decl_json_compact, out);
-    buf_drop(&b);
-}
-
 static void sv_json_bool(bool v, struct buf *out) {
     buf_put(out, v ? STR("true") : STR("false"));
 }
 
 #define SV_NULL STR("null")
 
-// ---- events and waits
-
-static uint64_t sv_seq(struct sstore_server *sv, str repo) {
-    bool found = false;
-    size_t at = SSTORE_SEARCH(sv->seqs, repo, &found);
-    return (found ? sv->seqs.items[at].n : 0) + sv->all;
-}
+// ---- bumps and their waits
 
 void sstore_server_end(struct sstore_server *sv) {
     platform_mutex_lock(&sv->mu);
@@ -144,64 +92,11 @@ void sstore_server_end(struct sstore_server *sv) {
     retry_ready_tell(sv->ready);
 }
 
-void sstore_server_bump(struct sstore_server *sv, str repo) {
+void sstore_server_bump(struct sstore_server *sv) {
     platform_mutex_lock(&sv->mu);
-    if (repo.len == 0) {
-        sv->all++;
-    } else {
-        bool found = false;
-        size_t at = SSTORE_SEARCH(sv->seqs, repo, &found);
-        if (!found) {
-            struct sv_seq *s = SSTORE_INSERT(sv->seqs, alloc_heap(), at);
-            buf_init(&s->key, alloc_heap());
-            buf_put(&s->key, repo);
-        }
-        sv->seqs.items[at].n++;
-    }
     sv->moved++;
     platform_mutex_unlock(&sv->mu);
     retry_ready_tell(sv->ready);
-}
-
-uint64_t sstore_server_mark(struct sstore_server *sv, str repo) {
-    platform_mutex_lock(&sv->mu);
-    uint64_t n = sv_seq(sv, repo);
-    platform_mutex_unlock(&sv->mu);
-    return n;
-}
-
-// What a wait waits for: repo's count past seq (repo.ptr nullptr: the bumps past moved), or the end.
-struct sv_waiting {
-    struct sstore_server *sv;
-    str repo;
-    uint64_t seq;
-    uint64_t now; // the count as last looked at
-};
-
-static bool sv_past(void *context) {
-    struct sv_waiting *w = context;
-    platform_mutex_lock(&w->sv->mu);
-    w->now = w->repo.ptr != nullptr ? sv_seq(w->sv, w->repo) : w->sv->moved;
-    bool past = w->now != w->seq || w->sv->ended;
-    platform_mutex_unlock(&w->sv->mu);
-    return past;
-}
-
-// Waits up to ms for w through ix/retry, woken by each bump and the end: none is a look alone.
-static void sv_wait_past(struct sv_waiting *w, uint64_t ms) {
-    if (ms > UINT64_MAX / 4) ms = UINT64_MAX / 4; // far past any wait, short of the clock's end
-    struct error err;
-    (void)retry_ready_wait(w->sv->ready, STR("the strip's news"), ms, nullptr, sv_past, w, &err);
-}
-
-uint64_t sstore_server_wait(struct sstore_server *sv, const struct sproto_wait_request *w) {
-    uint64_t seconds = w->seconds > 0 ? (uint64_t)w->seconds : 0;
-    if (seconds > UINT64_MAX / 2000) seconds = UINT64_MAX / 2000;
-    str repo = buf_str(&w->repo);
-    if (repo.ptr == nullptr) repo = STR("");
-    struct sv_waiting waiting = {.sv = sv, .repo = repo, .seq = w->seq};
-    sv_wait_past(&waiting, seconds * 1000);
-    return waiting.now;
 }
 
 uint64_t sstore_server_moved(struct sstore_server *sv) {
@@ -211,9 +106,27 @@ uint64_t sstore_server_moved(struct sstore_server *sv) {
     return m;
 }
 
+// What a wait waits for: the bumps past moved, or the end.
+struct sv_waiting {
+    struct sstore_server *sv;
+    uint64_t seq;
+    uint64_t now; // the count as last looked at
+};
+
+static bool sv_past(void *context) {
+    struct sv_waiting *w = context;
+    platform_mutex_lock(&w->sv->mu);
+    w->now = w->sv->moved;
+    bool past = w->now != w->seq || w->sv->ended;
+    platform_mutex_unlock(&w->sv->mu);
+    return past;
+}
+
 bool sstore_server_wait_moved(struct sstore_server *sv, uint64_t moved, uint64_t ms) {
     struct sv_waiting waiting = {.sv = sv, .seq = moved};
-    sv_wait_past(&waiting, ms);
+    if (ms > UINT64_MAX / 4) ms = UINT64_MAX / 4; // far past any wait, short of the clock's end
+    struct error err;
+    (void)retry_ready_wait(sv->ready, STR("the strip's news"), ms, nullptr, sv_past, &waiting, &err);
     return waiting.now != moved;
 }
 
@@ -228,118 +141,11 @@ static void sv_changed(struct sstore_server *sv) {
 // The record params hold, read as type into value (zeroed by the caller).
 #define SV_DECODE(type, value) sstore_unmarshal(&type##_decl, params, (value), err)
 
-STATUS static enum status sv_note(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
-    struct sproto_note n = {0};
-    if (SV_DECODE(sproto_note, &n) != status_ok) return status_failed;
-    bool changed = false;
-    enum status st = sstore_note(sv->store, &n, &changed, err);
-    if (st == status_ok && changed) {
-        sv_changed(sv);
-        sstore_server_bump(sv, buf_str(&n.repo));
-    }
-    if (st == status_ok) buf_put(result, SV_NULL);
-    decl_drop(&sproto_note_decl, &n);
-    return st;
-}
-
-STATUS static enum status sv_land(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
-    struct sproto_note n = {0};
-    if (SV_DECODE(sproto_note, &n) != status_ok) return status_failed;
-    sstore_hand(sv->store, &n);
-    if (sv->hooks.handed != nullptr) sv->hooks.handed(sv->hooks.context, &n);
-    // Nothing listens for a PR's events (Forgejo's left with strip-owner's ntfy door): ix/pr, the one caller, reads
-    // this answer until it goes (SES-1020).
-    sv_json_bool(false, result);
-    decl_drop(&sproto_note_decl, &n);
-    return status_ok;
-}
-
-STATUS static enum status sv_own(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
-    struct sproto_own_request o = {0};
-    if (SV_DECODE(sproto_own_request, &o) != status_ok) return status_failed;
-    enum status st = sstore_own(sv->store, &o.note, buf_str(&o.session), err);
-    if (st == status_ok) buf_put(result, SV_NULL);
-    decl_drop(&sproto_own_request_decl, &o);
-    return st;
-}
-
-STATUS static enum status sv_give(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
-    struct sproto_give_request g = {0};
-    if (SV_DECODE(sproto_give_request, &g) != status_ok) return status_failed;
-    enum status st = sstore_give(sv->store, &g.note, buf_str(&g.from), buf_str(&g.to), err);
-    if (st == status_ok) {
-        sv_changed(sv);
-        sstore_server_bump(sv, buf_str(&g.note.repo));
-        buf_put(result, SV_NULL);
-    }
-    decl_drop(&sproto_give_request_decl, &g);
-    return st;
-}
-
-STATUS static enum status sv_rerun(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
-    struct sproto_rerun_request r = {0};
-    if (SV_DECODE(sproto_rerun_request, &r) != status_ok) return status_failed;
-    struct buf said;
-    buf_init(&said, alloc_heap());
-    enum status st = status_failed;
-    if (sv->hooks.rerun == nullptr) {
-        error_set(err, "no owner to rerun it");
-    } else {
-        st = sv->hooks.rerun(sv->hooks.context, &r, &said, err);
-    }
-    if (st == status_ok) sv_json_string(buf_str(&said), result);
-    buf_drop(&said);
-    decl_drop(&sproto_rerun_request_decl, &r);
-    return st;
-}
-
-STATUS static enum status sv_remote_wait(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
-    struct sproto_remote_wait_request r = {0};
-    if (SV_DECODE(sproto_remote_wait_request, &r) != status_ok) return status_failed;
-    struct buf said;
-    buf_init(&said, alloc_heap());
-    enum status st = status_failed;
-    if (sv->hooks.remote_wait == nullptr) {
-        error_set(err, "no owner to wait on it");
-    } else {
-        st = sv->hooks.remote_wait(sv->hooks.context, &r, &said, err);
-    }
-    if (st == status_ok) sv_json_string(buf_str(&said), result);
-    buf_drop(&said);
-    decl_drop(&sproto_remote_wait_request_decl, &r);
-    return st;
-}
-
-STATUS static enum status sv_continue(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
-    struct sproto_continue_request r = {0};
-    if (SV_DECODE(sproto_continue_request, &r) != status_ok) return status_failed;
-    enum status st = status_failed;
-    if (r.session.len == 0) {
-        error_set(err, "continuing is a session's: run it in a Claude or Codex conversation");
-    } else {
-        struct buf said;
-        buf_init(&said, alloc_heap());
-        st = sstore_choose_continue(sv->store, buf_str(&r.session), &r.note, &said, err);
-        if (st == status_ok) sv_json_string(buf_str(&said), result);
-        buf_drop(&said);
-    }
-    decl_drop(&sproto_continue_request_decl, &r);
-    return st;
-}
-
-STATUS static enum status sv_landing(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
-    struct sproto_note n = {0};
-    if (SV_DECODE(sproto_note, &n) != status_ok) return status_failed;
-    sv_json_bool(sstore_landing(sv->store, &n), result);
-    decl_drop(&sproto_note_decl, &n);
-    return status_ok;
-}
-
 STATUS static enum status sv_ask(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
     struct sproto_ask_request a = {0};
     if (SV_DECODE(sproto_ask_request, &a) != status_ok) return status_failed;
     sstore_ask(sv->store, buf_str(&a.session), buf_str(&a.text));
-    sstore_server_bump(sv, STR(""));
+    sstore_server_bump(sv);
     buf_put(result, SV_NULL);
     decl_drop(&sproto_ask_request_decl, &a);
     return status_ok;
@@ -349,7 +155,7 @@ STATUS static enum status sv_conversation(struct sstore_server *sv, str params, 
     struct sproto_conversation_ref c = {0};
     if (SV_DECODE(sproto_conversation_ref, &c) != status_ok) return status_failed;
     struct sproto_conversation conv = {0};
-    sstore_conversation(sv->store, buf_str(&c.id), buf_str(&c.session), alloc_heap(), &conv);
+    sstore_conversation(sv->store, buf_str(&c.id), alloc_heap(), &conv);
     decl_json_write(&sproto_conversation_decl, &conv, decl_json_compact, result);
     decl_drop(&sproto_conversation_decl, &conv);
     decl_drop(&sproto_conversation_ref_decl, &c);
@@ -385,24 +191,6 @@ STATUS static enum status sv_save(struct sstore_server *sv, str params, struct b
     buf_drop(&bytes);
     decl_drop(&sproto_save_request_decl, &r);
     return st;
-}
-
-STATUS static enum status sv_mark(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
-    struct buf repo;
-    if (sv_text_param(params, &repo, err) != status_ok) return status_failed;
-    // listening stays false: nothing listens for a repo's events (SES-1020).
-    struct sproto_mark m = {.seq = sstore_server_mark(sv, buf_str(&repo))};
-    decl_json_write(&sproto_mark_decl, &m, decl_json_compact, result);
-    buf_drop(&repo);
-    return status_ok;
-}
-
-STATUS static enum status sv_wait(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
-    struct sproto_wait_request w = {0};
-    if (SV_DECODE(sproto_wait_request, &w) != status_ok) return status_failed;
-    buf_format(result, "%llu", (unsigned long long)sstore_server_wait(sv, &w));
-    decl_drop(&sproto_wait_request_decl, &w);
-    return status_ok;
 }
 
 STATUS static enum status sv_account(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
@@ -444,19 +232,9 @@ STATUS enum status sstore_server_dispatch(struct sstore_server *sv, str method, 
         const char *name;
         enum status (*answer)(struct sstore_server *sv, str params, struct buf *result, struct error *err);
     } methods[] = {
-        {"note", sv_note},
-        {"land", sv_land},
-        {"own", sv_own},
-        {"give", sv_give},
-        {"rerun", sv_rerun},
-        {"remote-wait", sv_remote_wait},
-        {"continue", sv_continue},
-        {"landing", sv_landing},
         {"ask", sv_ask},
         {"conversation", sv_conversation},
         {"save", sv_save},
-        {"mark", sv_mark},
-        {"wait", sv_wait},
         {"account", sv_account},
         {"account-reading", sv_account_reading},
         {"check-hold", sv_check_hold},
@@ -482,312 +260,13 @@ STATUS enum status sstore_server_dispatch(struct sstore_server *sv, str method, 
     return status_failed;
 }
 
-// ---- holds
+// ---- wake hooks
 
-// What lets a hold or a wake go.
+// What lets a wake go.
 struct sv_release {
     struct sstore_server *sv;
     uint64_t id;
 };
-
-static void sv_release_hold(void *context) {
-    struct sv_release *r = context;
-    struct sstore_server *sv = r->sv;
-    platform_mutex_lock(&sv->mu);
-    for (size_t i = 0; i < sv->holds.len; i++) {
-        if (sv->holds.items[i].id != r->id) continue;
-        buf_drop(&sv->holds.items[i].session);
-        buf_drop(&sv->holds.items[i].label);
-        SSTORE_REMOVE(sv->holds, i);
-        break;
-    }
-    platform_mutex_unlock(&sv->mu);
-    sv_changed(sv);
-    ALLOC_DROP(alloc_heap(), r, 1);
-}
-
-struct sproto_release sstore_server_hold(struct sstore_server *sv, const struct sproto_hold_request *h) {
-    struct sv_release *r = ALLOC(alloc_heap(), struct sv_release, 1);
-    platform_mutex_lock(&sv->mu);
-    struct sv_hold *hold = DECL_PUSH(sv->holds, alloc_heap());
-    hold->id = ++sv->last_id;
-    buf_init(&hold->session, alloc_heap());
-    buf_init(&hold->label, alloc_heap());
-    buf_put(&hold->session, buf_str(&h->session));
-    buf_put(&hold->label, buf_str(&h->label));
-    *r = (struct sv_release){.sv = sv, .id = hold->id};
-    platform_mutex_unlock(&sv->mu);
-    sv_changed(sv);
-    return (struct sproto_release){.release = sv_release_hold, .context = r};
-}
-
-void sstore_server_held(struct sstore_server *sv, str session, struct buf *out) {
-    platform_mutex_lock(&sv->mu);
-    for (size_t i = sv->holds.len; i > 0; i--) {
-        if (str_eq(buf_str(&sv->holds.items[i - 1].session), session)) {
-            buf_put(out, buf_str(&sv->holds.items[i - 1].label));
-            break;
-        }
-    }
-    platform_mutex_unlock(&sv->mu);
-}
-
-void sstore_server_waiting(struct sstore_server *sv, str session, struct buf *out) {
-    size_t was = out->len;
-    sstore_server_held(sv, session, out);
-    if (out->len == was) sstore_waiting(sv->store, session, out);
-}
-
-// The labels of session's holds, oldest first, into labels.
-static void sv_held_labels(struct sstore_server *sv, str session, struct sstore_names *labels) {
-    platform_mutex_lock(&sv->mu);
-    for (size_t i = 0; i < sv->holds.len; i++) {
-        if (!str_eq(buf_str(&sv->holds.items[i].session), session)) continue;
-        struct buf *l = DECL_PUSH(*labels, alloc_heap());
-        buf_init(l, alloc_heap());
-        buf_put(l, buf_str(&sv->holds.items[i].label));
-    }
-    platform_mutex_unlock(&sv->mu);
-}
-
-// Go regexp's \S: anything but its \s, [\t\n\f\r ].
-static bool sv_non_space(str s) {
-    for (size_t i = 0; i < s.len; i++) {
-        char c = s.ptr[i];
-        if (c == '\t' || c == '\n' || c == '\f' || c == '\r' || c == ' ') return false;
-    }
-    return true;
-}
-
-// `^(?:landing|delivering) (\S+) #(\d+)$`: its repo and number.
-static bool sv_land_hold(str label, str *repo, str *num) {
-    str rest = {0};
-    if (str_starts_with(label, STR("landing "))) {
-        rest = str_slice(label, 8, label.len);
-    } else if (str_starts_with(label, STR("delivering "))) {
-        rest = str_slice(label, 11, label.len);
-    } else {
-        return false;
-    }
-    size_t i = str_find(rest, STR(" "));
-    if (i >= rest.len) return false;
-    *repo = str_slice(rest, 0, i);
-    str n = str_slice(rest, i + 1, rest.len);
-    if (!str_starts_with(n, STR("#"))) return false;
-    *num = str_slice(n, 1, n.len);
-    return repo->len > 0 && sv_non_space(*repo) && decimal_is_digits(*num);
-}
-
-// A lowercase subcommand: `[a-z][-a-z]*`.
-static bool sv_is_sub(str s) {
-    if (s.len == 0 || s.ptr[0] < 'a' || s.ptr[0] > 'z') return false;
-    for (size_t i = 0; i < s.len; i++) {
-        if ((s.ptr[i] < 'a' || s.ptr[i] > 'z') && s.ptr[i] != '-') return false;
-    }
-    return true;
-}
-
-// `^(\S+(?: [a-z][-a-z]*)?) (\S+/\S+)#(\d+)$`: its command, repo and number.
-static bool sv_tool_hold(str label, str *cmd, str *repo, str *num) {
-    str parts[3];
-    size_t count = 0;
-    size_t start = 0;
-    for (size_t i = 0; i <= label.len; i++) {
-        if (i < label.len && label.ptr[i] != ' ') continue;
-        if (count == 3) return false;
-        parts[count++] = str_slice(label, start, i - start);
-        start = i + 1;
-    }
-    str target = {0};
-    if (count == 3 && sv_is_sub(parts[1])) {
-        *cmd = str_slice(label, 0, parts[0].len + 1 + parts[1].len);
-        target = parts[2];
-    } else if (count == 2) {
-        *cmd = parts[0];
-        target = parts[1];
-    } else {
-        return false;
-    }
-    for (size_t i = 0; i + 1 < count; i++) {
-        if (parts[i].len == 0 || !sv_non_space(parts[i])) return false;
-    }
-    if (!sv_non_space(target)) return false;
-    size_t hash = target.len;
-    for (size_t i = target.len; i > 0; i--) {
-        if (target.ptr[i - 1] == '#') {
-            hash = i - 1;
-            break;
-        }
-    }
-    if (hash == target.len) return false;
-    *repo = str_slice(target, 0, hash);
-    *num = str_slice(target, hash + 1, target.len);
-    if (!decimal_is_digits(*num)) return false;
-    for (size_t i = 1; i + 1 < repo->len; i++) {
-        if (repo->ptr[i] == '/') return true;
-    }
-    return false;
-}
-
-// Go's strconv.Atoi as hold labels read it: a number out of range is its limit.
-static int64_t sv_atoi(str s) {
-    int64_t n = 0;
-    for (size_t i = 0; i < s.len; i++) {
-        int64_t d = s.ptr[i] - '0';
-        if (n > (INT64_MAX - d) / 10) return INT64_MAX;
-        n = n * 10 + d;
-    }
-    return n;
-}
-
-void sstore_hold_sentence(str label, struct buf *out) {
-    str repo = {0};
-    str num = {0};
-    if (sv_land_hold(label, &repo, &num)) {
-        buf_format(out, "Waiting for %.*s #%.*s %s", (int)repo.len, repo.ptr, (int)num.len, num.ptr,
-                   str_starts_with(label, STR("delivering")) ? "to be delivered" : "to land");
-        return;
-    }
-    if (str_starts_with(label, STR("wp wait "))) {
-        str ids = str_slice(label, 8, label.len);
-        str f[64];
-        size_t count = 0;
-        size_t i = 0;
-        while (i < ids.len && count < sizeof f / sizeof f[0]) {
-            while (i < ids.len && !sv_non_space(str_slice(ids, i, 1))) {
-                i++;
-            }
-            size_t start = i;
-            while (i < ids.len && sv_non_space(str_slice(ids, i, 1))) {
-                i++;
-            }
-            if (i > start) f[count++] = str_slice(ids, start, i - start);
-        }
-        if (count == 1) {
-            buf_format(out, "Waiting for %.*s to close", (int)f[0].len, f[0].ptr);
-            return;
-        }
-        if (count > 1) {
-            buf_put(out, STR("Waiting for "));
-            for (size_t k = 0; k + 1 < count; k++) {
-                if (k > 0) buf_put(out, STR(", "));
-                buf_put(out, f[k]);
-            }
-            buf_format(out, " and %.*s to close", (int)f[count - 1].len, f[count - 1].ptr);
-            return;
-        }
-    }
-    if (str_eq(label, STR("pull-request logs"))) {
-        buf_put(out, STR("Following a CI job's log"));
-        return;
-    }
-    str cmd = {0};
-    if (sv_tool_hold(label, &cmd, &repo, &num)) {
-        static const struct {
-            const char *cmd;
-            const char *before;
-            const char *after;
-        } said[] = {
-            {"pull-request apply-watch", "Waiting for ", "'s apply"},
-            {"pull-request manual-apply", "Waiting for ", "'s manual apply"},
-            {"pull-request merge-watch", "Waiting for ", " to merge"},
-            {"pull-request watch", "Waiting for ", "'s checks"},
-            {"pull-request ready", "Waiting for ", " to be ready"},
-        };
-        str base = sstore_path_base(repo);
-        for (size_t k = 0; k < sizeof said / sizeof said[0]; k++) {
-            if (!str_eq(cmd, str_from(said[k].cmd))) continue;
-            buf_format(out, "%s%.*s #%.*s%s", said[k].before, (int)base.len, base.ptr, (int)num.len, num.ptr,
-                       said[k].after);
-            return;
-        }
-    }
-    buf_put(out, STR("Waiting on "));
-    buf_put(out, label);
-}
-
-// The PR a hold's label names, its key into key; false for none.
-static bool sv_held_pr(struct sstore_server *sv, str session, str label, struct buf *key) {
-    str repo = {0};
-    str num = {0};
-    str cmd = {0};
-    struct buf phase;
-    buf_init(&phase, alloc_heap());
-    bool found = false;
-    if (sv_land_hold(label, &repo, &num)) {
-        found = sstore_phase_of(sv->store, session, repo, sv_atoi(num), key, &phase);
-    } else if (sv_tool_hold(label, &cmd, &repo, &num)) {
-        found = sstore_phase_of(sv->store, session, sstore_path_base(repo), sv_atoi(num), key, &phase);
-    }
-    buf_drop(&phase);
-    return found;
-}
-
-void sstore_server_waiting_on(struct sstore_server *sv, str session, struct sproto_clock now, struct buf *out) {
-    struct allocator *heap = alloc_heap();
-    struct sstore_names prs = {0};
-    struct sstore_phases phases = {0};
-    sstore_waiting_phases(sv->store, session, heap, &phases);
-    for (size_t i = 0; i < phases.len; i++) {
-        sstore_names_add(&prs, buf_str(&phases.items[i].key));
-    }
-    sstore_phases_drop(&phases);
-    struct sstore_names remote = {0};
-    sstore_remote_waits(sv->store, session, heap, &remote);
-    // The sentences, kept sorted and once each: the Rust's pushed once each, then sorted.
-    struct sstore_names sentences = {0};
-    struct sstore_names labels = {0};
-    sv_held_labels(sv, session, &labels);
-    for (size_t i = 0; i < labels.len; i++) {
-        struct buf key;
-        buf_init(&key, heap);
-        if (sv_held_pr(sv, session, buf_str(&labels.items[i]), &key)) {
-            sstore_names_add(&prs, buf_str(&key));
-        } else {
-            struct buf sentence;
-            buf_init(&sentence, heap);
-            sstore_hold_sentence(buf_str(&labels.items[i]), &sentence);
-            sstore_names_add(&sentences, buf_str(&sentence));
-            buf_drop(&sentence);
-        }
-        buf_drop(&key);
-    }
-    sstore_names_drop(&labels);
-    if (prs.len == 1 && sentences.len == 0) {
-        str key = buf_str(&prs.items[0]);
-        sstore_hold_post(sv->store, key, sstore_names_has(&remote, key), sv->hooks.hide_check, now, out);
-    } else if (prs.len == 0 && sentences.len == 1) {
-        buf_put(out, buf_str(&sentences.items[0]));
-    } else if (prs.len > 0 || sentences.len > 0) {
-        size_t start = out->len;
-        buf_format(out, "**Waiting on %zu things**\n\n| | |\n|---|---|\n", prs.len + sentences.len);
-        for (size_t i = 0; i < prs.len; i++) {
-            str key = buf_str(&prs.items[i]);
-            struct buf link;
-            struct buf heading;
-            buf_init(&link, heap);
-            buf_init(&heading, heap);
-            if (sstore_hold_line(sv->store, key, sstore_names_has(&remote, key), &link, &heading)) {
-                buf_format(out, "| %.*s | %.*s |\n", (int)link.len, link.ptr, (int)heading.len, heading.ptr);
-            }
-            buf_drop(&heading);
-            buf_drop(&link);
-        }
-        for (size_t i = 0; i < sentences.len; i++) {
-            buf_put(out, STR("| "));
-            sproto_table_cell(buf_str(&sentences.items[i]), out);
-            buf_put(out, STR(" | |\n"));
-        }
-        while (out->len > start && out->ptr[out->len - 1] == '\n') {
-            out->len--;
-        }
-    }
-    sstore_names_drop(&sentences);
-    sstore_names_drop(&remote);
-    sstore_names_drop(&prs);
-}
-
-// ---- wake hooks
 
 STATUS enum status sstore_server_wake_hook(struct sstore_server *sv, str session, str text, struct error *err) {
     platform_mutex_lock(&sv->mu);
@@ -837,7 +316,6 @@ struct sproto_release sstore_server_wake(struct sstore_server *sv, str session, 
     sv->wakes.items[at].to = *to;
     *r = (struct sv_release){.sv = sv, .id = sv->last_id};
     platform_mutex_unlock(&sv->mu);
-    if (sv->hooks.hook_came != nullptr) sv->hooks.hook_came(sv->hooks.context, session);
     return (struct sproto_release){.release = sv_release_wake, .context = r};
 }
 
@@ -845,10 +323,6 @@ struct sproto_release sstore_server_wake(struct sstore_server *sv, str session, 
 
 STATUS static enum status sv_local_dispatch(void *context, str method, str params, struct buf *result, struct error *err) {
     return sstore_server_dispatch(context, method, params, result, err);
-}
-
-static struct sproto_release sv_local_hold(void *context, const struct sproto_hold_request *h) {
-    return sstore_server_hold(context, h);
 }
 
 static struct sproto_release sv_local_wake(void *context, str session, const struct sproto_wake_to *to) {
@@ -860,9 +334,6 @@ static void sv_local_end(void *context) {
 }
 
 struct sproto_local sstore_server_local(struct sstore_server *sv) {
-    return (struct sproto_local){.dispatch = sv_local_dispatch,
-                                 .hold = sv_local_hold,
-                                 .wake = sv_local_wake,
-                                 .end = sv_local_end,
-                                 .context = sv};
+    return (struct sproto_local){
+        .dispatch = sv_local_dispatch, .wake = sv_local_wake, .end = sv_local_end, .context = sv};
 }

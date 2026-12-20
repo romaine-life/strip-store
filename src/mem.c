@@ -1,6 +1,6 @@
 // house: pointer-arithmetic
-// The store's memory: the sorted lists' places, a declared value copied or compared field by
-// field (the Rust's derived Clone and PartialEq).
+// The store's memory: the sorted lists' places, a declared value copied field by
+// field (the Rust's derived Clone).
 #include "internal.h"
 
 static const void *at_const(const void *base, size_t offset) {
@@ -134,79 +134,3 @@ void sstore_copy(const struct decl_type *type, const void *src, void *dst, struc
     copy_one(type, src, dst, a);
 }
 
-static bool equal_one(const struct decl_type *t, const void *x, const void *y);
-
-static bool equal_held(const struct decl_type *t, enum decl_holder holder, const void *x, const void *y) {
-    switch (holder) {
-    case decl_holder_one:
-        return equal_one(t, x, y);
-    case decl_holder_list: {
-        const struct decl_list_layout *lx = x;
-        const struct decl_list_layout *ly = y;
-        if (lx->len != ly->len) return false;
-        for (size_t i = 0; i < lx->len; i++) {
-            if (!equal_one(t, at_const(lx->items, i * t->size), at_const(ly->items, i * t->size))) return false;
-        }
-        return true;
-    }
-    case decl_holder_map:
-        fault("strip-store compares no maps");
-    }
-    return false;
-}
-
-static bool equal_one(const struct decl_type *t, const void *x, const void *y) {
-    switch (t->kind) {
-    case decl_kind_bool:
-        return *(const bool *)x == *(const bool *)y;
-    case decl_kind_i8:
-    case decl_kind_i16:
-    case decl_kind_i32:
-    case decl_kind_i64:
-    case decl_kind_u8:
-    case decl_kind_u16:
-    case decl_kind_u32:
-    case decl_kind_u64:
-    case decl_kind_usize:
-    case decl_kind_choice:
-        return memcmp(x, y, t->size) == 0;
-    case decl_kind_f32:
-        return *(const float *)x == *(const float *)y;
-    case decl_kind_f64:
-        return *(const double *)x == *(const double *)y;
-    case decl_kind_string:
-    case decl_kind_raw:
-        return str_eq(buf_str(x), buf_str(y));
-    case decl_kind_record: {
-        size_t count = 0;
-        const struct decl_field *fields = t->fields(&count);
-        for (size_t i = 0; i < count; i++) {
-            const struct decl_field *f = &fields[i];
-            if (f->opt) {
-                bool sx = *(const bool *)at_const(x, f->some);
-                bool sy = *(const bool *)at_const(y, f->some);
-                if (sx != sy) return false;
-                if (!sx) continue;
-            }
-            if (!equal_held(f->type, f->holder, at_const(x, f->offset), at_const(y, f->offset))) return false;
-        }
-        return true;
-    }
-    case decl_kind_custom:
-        fault("strip-store compares no custom values");
-    }
-    return false;
-}
-
-bool sstore_equal(const struct decl_type *type, const void *x, const void *y) {
-    return equal_one(type, x, y);
-}
-
-void sstore_list_drop(const struct decl_type *type, void *list) {
-    struct decl_list_layout *l = list;
-    for (size_t i = 0; i < l->len; i++) {
-        decl_drop(type, at(l->items, i * type->size));
-    }
-    if (l->cap > 0) alloc_drop(l->a, l->items, l->cap, type->size, type->align, ALLOC_SITE);
-    memset(l, 0, sizeof *l);
-}

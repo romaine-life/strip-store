@@ -4,7 +4,7 @@
 ix/base
 # The records' JSON, read and written as Go's encoding/json did through gojson.
 ix/decl
-# The strip's records: notes, deliveries, timings, readings, and the posts a session hears.
+# The strip's records: conversations, readings and asks, and its calls.
 ix/strip-protocol
 # The server's waits for news, woken by each bump and the end.
 ix/retry
