@@ -39,11 +39,6 @@ TEST(a_session_is_given_back_whole) {
     CHECK(sstore_trouble(o.s, &n, STR("CI failed"), STR("abc")));
     CHECK(sstore_save(o.s, STR("claude-one"), 0, STR("{\"focus\":{\"team\":\"x\"}}")));
     sstore_ask(o.s, STR("one"), STR("look again"));
-    struct sstore_approval a = {0};
-    set(&a.kind, "azure");
-    set(&a.id, "7");
-    must(sstore_add_approval(o.s, STR("one"), &a, 5, &err), &err);
-    decl_drop(&sstore_approval_decl, &a);
     struct buf kept = fresh();
     sstore_keep(o.s, STR("one"), &kept);
     opened_drop(&o);

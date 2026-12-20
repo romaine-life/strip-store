@@ -5,7 +5,6 @@
 #include "internal.h"
 
 DECL_DESCRIBE(sstore_kept_pr, SSTORE_KEPT_PR, .defaulted = true, .null_empty = true);
-DECL_DESCRIBE(sstore_kept_grant, SSTORE_KEPT_GRANT, .defaulted = true, .null_empty = true);
 DECL_DESCRIBE(sstore_kept, SSTORE_KEPT, .defaulted = true, .null_empty = true);
 
 static struct buf own(str s) {
@@ -62,14 +61,6 @@ void sstore_keep(struct sstore_store *s, str session, struct buf *out) {
     for (size_t i = 0; i < s->asks.len; i++) {
         if (!str_eq(buf_str(&s->asks.items[i].session), session)) continue;
         *DECL_PUSH(k.asks, alloc_heap()) = own(buf_str(&s->asks.items[i].text));
-    }
-    for (size_t i = 0; i < s->approvals.len; i++) {
-        const struct sstore_approval_rec *a = &s->approvals.items[i];
-        if (!str_eq(buf_str(&a->session), session)) continue;
-        struct sstore_kept_grant *g = DECL_PUSH(k.grants, alloc_heap());
-        g->filed = a->filed;
-        sstore_copy(&sstore_approval_decl, &a->a, &g->approval, alloc_heap());
-        sstore_copy(&sstore_decision_decl, &a->decision, &g->decision, alloc_heap());
     }
     platform_mutex_unlock(&s->lock);
     sstore_marshal(&sstore_kept_decl, &k, out);
@@ -135,23 +126,6 @@ STATUS enum status sstore_take(struct sstore_store *s, str session, str kept, st
         struct sstore_ask_rec *a = DECL_PUSH(s->asks, s->a);
         *a = (struct sstore_ask_rec){.id = ++s->last_ask, .session = own(session), .text = own(buf_str(&k.asks.items[i]))};
     }
-    for (size_t i = 0; i < k.grants.len; i++) {
-        const struct sstore_kept_grant *g = &k.grants.items[i];
-        struct buf key;
-        buf_init(&key, alloc_heap());
-        sstore_approval_key(&g->approval, &key);
-        at = SSTORE_SEARCH(s->approvals, buf_str(&key), &found);
-        if (found) {
-            buf_drop(&key);
-            continue;
-        }
-        struct sstore_approval_rec *a = SSTORE_INSERT(s->approvals, s->a, at);
-        a->key = key;
-        a->session = own(session);
-        a->filed = g->filed;
-        sstore_copy(&sstore_approval_decl, &g->approval, &a->a, s->a);
-        sstore_copy(&sstore_decision_decl, &g->decision, &a->decision, s->a);
-    }
     sstore_moved(s);
     platform_mutex_unlock(&s->lock);
     decl_drop(&sstore_kept_decl, &k);
@@ -186,11 +160,6 @@ void sstore_end(struct sstore_store *s, str session) {
         if (!str_eq(buf_str(&s->asks.items[i - 1].session), session)) continue;
         sstore_ask_drop(&s->asks.items[i - 1]);
         SSTORE_REMOVE(s->asks, i - 1);
-    }
-    for (size_t i = s->approvals.len; i > 0; i--) {
-        if (!str_eq(buf_str(&s->approvals.items[i - 1].session), session)) continue;
-        sstore_approval_rec_drop(&s->approvals.items[i - 1]);
-        SSTORE_REMOVE(s->approvals, i - 1);
     }
     for (size_t i = s->prs.len; i > 0; i--) {
         struct sstore_keyed_row *p = &s->prs.items[i - 1];

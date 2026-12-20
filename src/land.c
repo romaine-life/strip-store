@@ -1,6 +1,6 @@
 // The store's methods from the landing on, as the Go's exported ones (api.rs's second half): who
 // owns a PR and hears of it, what stops it, what a session hasn't heard, deliveries, remote waits,
-// approvals, runs and the held post.
+// runs and the held post.
 #include "internal.h"
 
 DECL_DESCRIBE(sstore_run, SSTORE_RUN, .defaulted = true, .null_empty = true);
@@ -27,11 +27,6 @@ static struct buf text_of(struct allocator *a, str s) {
     buf_init(&b, a);
     buf_put(&b, s);
     return b;
-}
-
-// Now, in this PC's zone, as the Rust's now_local had it.
-static struct sproto_clock now_local(void) {
-    return (struct sproto_clock){.now = platform_unix_ns() / 1000000000};
 }
 
 // The row n names, its key into key (which the caller drops); nullptr for none.
@@ -454,164 +449,6 @@ static bool remote_told(struct sstore_store *s, const struct sstore_tell *t) {
     return true;
 }
 
-// ---- approvals' words
-
-static bool pending(const struct sstore_approval_rec *a) {
-    return !sstore_decided(&a->decision);
-}
-
-// The grant in words: a scoped grant's scope first and alone ("ssh upstairspc", ATC-293),
-// "Break-glass" for one with none, or "Azure access".
-static str approval_what(const struct sstore_approval *a) {
-    str kind = buf_str(&a->kind);
-    if (sstore_is(kind, SPROTO_APPROVAL_BREAK_GLASS) && a->scope.len > 0) return buf_str(&a->scope);
-    if (sstore_is(kind, SPROTO_APPROVAL_AZURE)) return STR("Azure access");
-    return STR("Break-glass");
-}
-
-static void approval_link(const struct sstore_approval *a, struct buf *out) {
-    struct buf name;
-    buf_init(&name, alloc_heap());
-    buf_put(&name, approval_what(a));
-    if (a->minutes > 0) buf_format(&name, " for %lld minutes", (long long)a->minutes);
-    sproto_link(buf_str(&name), buf_str(&a->approve_url), out);
-    buf_drop(&name);
-}
-
-static void approval_post(const struct sstore_approval *a, struct sproto_clock now, struct buf *out) {
-    struct buf v;
-    buf_init(&v, alloc_heap());
-    buf_put(&v, approval_what(a));
-    buf_put(&v, STR(" requested"));
-    struct sproto_notice x;
-    sproto_notice_init(&x, alloc_heap(), buf_str(&v));
-    sproto_notice_text(&x, STR("reason"), buf_str(&a->reason));
-    buf_clear(&v);
-    approval_link(a, &v);
-    sproto_notice_row(&x, STR("request"), buf_str(&v));
-    if (a->request_expires_at > 0) {
-        buf_clear(&v);
-        sproto_clock_at(a->request_expires_at, now, &v);
-        sproto_notice_row(&x, STR("lapses at"), buf_str(&v));
-    }
-    sproto_notice_row(&x, STR("waiting for"), STR("Nelson to approve or deny it"));
-    sproto_notice_write(&x, out);
-    sproto_notice_drop(&x);
-    buf_drop(&v);
-}
-
-// The one line a session hears of its request's decision.
-void sstore_grant_outcome(const struct sstore_approval_rec *a, struct sproto_clock now, struct buf *out) {
-    str what = approval_what(&a->a);
-    const struct sstore_decision *d = &a->decision;
-    struct buf by;
-    buf_init(&by, alloc_heap());
-    if (d->decided_by.len > 0) {
-        buf_put(&by, STR(" by "));
-        buf_put(&by, buf_str(&d->decided_by));
-    }
-    str status = buf_str(&d->status);
-    buf_put(out, what);
-    if (sstore_is(status, SSTORE_APPROVAL_APPROVED)) {
-        buf_put(out, STR(" approved"));
-        buf_put(out, buf_str(&by));
-        if (d->grant_expires_at > 0) {
-            buf_put(out, STR(" until "));
-            sproto_clock_at(d->grant_expires_at, now, out);
-        }
-        if (sstore_is(buf_str(&a->a.kind), SPROTO_APPROVAL_AZURE)) {
-            buf_put(out, STR(": run `romaine-auth azure login` to sign the Azure CLI in."));
-        } else if (a->a.scope.len > 0) {
-            buf_put(out, STR(": owner-guard lets this session's calls within it past while it lasts."));
-        } else {
-            buf_put(out, STR(": owner-guard lets this session past while it lasts."));
-        }
-    } else if (sstore_is(status, SSTORE_APPROVAL_DENIED)) {
-        buf_put(out, STR(" request denied"));
-        buf_put(out, buf_str(&by));
-        buf_put(out, STR("."));
-    } else if (sstore_is(status, SSTORE_APPROVAL_GONE)) {
-        buf_put(out, STR(" request "));
-        buf_put(out, buf_str(&a->a.id));
-        buf_put(out, STR(" ended: auth no longer has it, and strip-owner doesn't file it again."));
-    } else if (sstore_is(status, SSTORE_APPROVAL_EXPIRED)) {
-        buf_put(out, STR(" request lapsed undecided"));
-        if (a->a.request_expires_at > 0) {
-            buf_put(out, STR(" at "));
-            sproto_clock_at(a->a.request_expires_at, now, out);
-        }
-        buf_put(out, STR("; strip-owner doesn't file it again."));
-    } else {
-        buf_put(out, STR(" request "));
-        buf_put(out, status);
-        buf_put(out, buf_str(&by));
-        buf_put(out, STR("."));
-    }
-    buf_drop(&by);
-}
-
-// session's pending grants, by when they were filed, then by key, into list (pointers into the
-// store, good until the approvals next change).
-struct recs {
-    struct allocator *a;
-    const struct sstore_approval_rec **items;
-    size_t len;
-    size_t cap;
-};
-
-static bool filed_before(const struct sstore_approval_rec *x, const struct sstore_approval_rec *y) {
-    return x->filed < y->filed || (x->filed == y->filed && str_compare(buf_str(&x->key), buf_str(&y->key)) < 0);
-}
-
-static void pending_for(const struct sstore_store *s, str session, struct recs *out) {
-    *out = (struct recs){0};
-    for (size_t i = 0; i < s->approvals.len; i++) {
-        const struct sstore_approval_rec *a = &s->approvals.items[i];
-        if (!str_eq(buf_str(&a->session), session) || !pending(a)) continue;
-        *DECL_PUSH(*out, alloc_heap()) = a;
-    }
-    for (size_t k = 1; k < out->len; k++) {
-        for (size_t j = k; j > 0 && filed_before(out->items[j], out->items[j - 1]); j--) {
-            const struct sstore_approval_rec *t = out->items[j];
-            out->items[j] = out->items[j - 1];
-            out->items[j - 1] = t;
-        }
-    }
-}
-
-static void recs_drop(struct recs *l) {
-    if (l->cap > 0) ALLOC_DROP(l->a, l->items, l->cap);
-}
-
-static bool approval_next(const struct sstore_store *s, str session, struct sproto_clock now, struct allocator *a,
-                          struct sstore_tell *t) {
-    const struct sstore_approval_rec *first = nullptr;
-    for (size_t i = 0; i < s->approvals.len; i++) {
-        const struct sstore_approval_rec *r = &s->approvals.items[i];
-        if (str_eq(buf_str(&r->session), session) && !pending(r) && (first == nullptr || r->filed < first->filed)) {
-            first = r;
-        }
-    }
-    if (first == nullptr) return false;
-    tell_init(t, a, session);
-    sstore_grant_outcome(first, now, &t->text);
-    buf_put(&t->key, buf_str(&first->key));
-    t->approval = true;
-    return true;
-}
-
-static bool approval_told(struct sstore_store *s, const struct sstore_tell *t) {
-    bool found = false;
-    size_t i = SSTORE_SEARCH(s->approvals, buf_str(&t->key), &found);
-    if (!found) return false;
-    struct sstore_approval_rec *a = &s->approvals.items[i];
-    if (!str_eq(buf_str(&a->session), buf_str(&t->session)) || pending(a)) return false;
-    sstore_approval_rec_drop(a);
-    SSTORE_REMOVE(s->approvals, i);
-    sstore_moved(s);
-    return true;
-}
-
 // ---- next and told
 
 struct rows {
@@ -686,7 +523,6 @@ static bool next_locked(struct sstore_store *s, str session, struct allocator *a
     }
     if (landed.cap > 0) ALLOC_DROP(landed.a, landed.items, landed.cap);
     if (!some) some = remote_next(s, session, a, out);
-    if (!some) some = approval_next(s, session, now_local(), a, out);
     return some;
 }
 
@@ -728,7 +564,6 @@ static bool told_locked(struct sstore_store *s, const struct sstore_tell *t) {
         return true;
     }
     if (t->remote) return remote_told(s, t);
-    if (t->approval) return approval_told(s, t);
     if (t->has_landed) return told_landed(s, t);
     struct sstore_row *r = sstore_row_at(s, buf_str(&t->key));
     if (r == nullptr || !is_owner(r, session) || !r->land || !str_eq(buf_str(&r->problem), buf_str(&t->problem)) ||
@@ -847,16 +682,6 @@ static void remote_hold(const struct sstore_row *r, struct buf *out) {
 
 void sstore_waiting(struct sstore_store *s, str session, struct buf *out) {
     hold(s);
-    struct recs held;
-    pending_for(s, session, &held);
-    if (held.len > 0) {
-        buf_put(out, buf_str(&held.items[0]->a.kind));
-        buf_put(out, STR(" approval"));
-        recs_drop(&held);
-        release(s);
-        return;
-    }
-    recs_drop(&held);
     const struct sstore_row *first = nullptr;
     const struct sstore_row *remote = nullptr;
     for (size_t i = 0; i < s->prs.len; i++) {
@@ -987,124 +812,6 @@ bool sstore_remote_over(struct sstore_store *s, const struct sproto_note *n, str
     release(s);
     buf_drop(&key);
     return over;
-}
-
-// ---- approvals
-
-STATUS enum status sstore_add_approval(struct sstore_store *s, str session, const struct sstore_approval *ap,
-                                       int64_t filed, struct error *err) {
-    struct buf key;
-    buf_init(&key, alloc_heap());
-    sstore_approval_key(ap, &key);
-    hold(s);
-    bool found = false;
-    size_t at = SSTORE_SEARCH(s->approvals, buf_str(&key), &found);
-    enum status st = status_failed;
-    if (found) {
-        error_set(err, "%.*s %.*s is recorded already", (int)ap->kind.len, ap->kind.ptr, (int)ap->id.len, ap->id.ptr);
-    } else {
-        st = status_ok;
-    }
-    if (st == status_ok) {
-        struct sstore_approval_rec *r = SSTORE_INSERT(s->approvals, s->a, at);
-        r->key = text_of(s->a, buf_str(&key));
-        sstore_copy(&sstore_approval_decl, ap, &r->a, s->a);
-        r->session = text_of(s->a, session);
-        r->filed = filed;
-        sstore_copy(&sstore_decision_decl, &(struct sstore_decision){0}, &r->decision, s->a);
-        sstore_moved(s);
-    }
-    release(s);
-    buf_drop(&key);
-    return st;
-}
-
-bool sstore_pending_kind(struct sstore_store *s, str session, str kind, struct allocator *a,
-                         struct sstore_approval *out) {
-    hold(s);
-    struct recs held;
-    pending_for(s, session, &held);
-    bool found = false;
-    for (size_t i = 0; i < held.len && !found; i++) {
-        if (str_eq(buf_str(&held.items[i]->a.kind), kind)) {
-            sstore_copy(&sstore_approval_decl, &held.items[i]->a, out, a);
-            found = true;
-        }
-    }
-    recs_drop(&held);
-    release(s);
-    return found;
-}
-
-void sstore_pending_approvals(struct sstore_store *s, struct allocator *a, struct sstore_pending_approvals *out) {
-    *out = (struct sstore_pending_approvals){0};
-    hold(s);
-    for (size_t i = 0; i < s->approvals.len; i++) {
-        const struct sstore_approval_rec *r = &s->approvals.items[i];
-        if (!pending(r)) continue;
-        struct sstore_pending_approval *p = DECL_PUSH(*out, a);
-        p->session = text_of(a, buf_str(&r->session));
-        sstore_copy(&sstore_approval_decl, &r->a, &p->approval, a);
-    }
-    release(s);
-}
-
-void sstore_pending_approvals_drop(struct sstore_pending_approvals *l) {
-    for (size_t i = 0; i < l->len; i++) {
-        buf_drop(&l->items[i].session);
-        decl_drop(&sstore_approval_decl, &l->items[i].approval);
-    }
-    if (l->cap > 0) ALLOC_DROP(l->a, l->items, l->cap);
-    *l = (struct sstore_pending_approvals){0};
-}
-
-bool sstore_decide(struct sstore_store *s, const struct sstore_approval *ap, const struct sstore_decision *d) {
-    struct buf key;
-    buf_init(&key, alloc_heap());
-    sstore_approval_key(ap, &key);
-    hold(s);
-    bool found = false;
-    size_t at = SSTORE_SEARCH(s->approvals, buf_str(&key), &found);
-    bool news = found && pending(&s->approvals.items[at]) && sstore_decided(d);
-    if (news) {
-        struct sstore_approval_rec *r = &s->approvals.items[at];
-        decl_drop(&sstore_decision_decl, &r->decision);
-        sstore_copy(&sstore_decision_decl, d, &r->decision, s->a);
-        sstore_moved(s);
-    }
-    release(s);
-    buf_drop(&key);
-    return news;
-}
-
-void sstore_window_approval(struct sstore_store *s, str session, struct buf *out) {
-    hold(s);
-    struct recs held;
-    pending_for(s, session, &held);
-    if (held.len > 0) sstore_marshal(&sstore_approval_decl, &held.items[0]->a, out);
-    recs_drop(&held);
-    release(s);
-}
-
-void sstore_approval_posts(struct sstore_store *s, str session, struct sproto_clock now, struct allocator *a,
-                           struct sstore_names *posts, struct sstore_names *rows) {
-    *posts = (struct sstore_names){0};
-    *rows = (struct sstore_names){0};
-    hold(s);
-    struct recs held;
-    pending_for(s, session, &held);
-    for (size_t i = 0; i < held.len; i++) {
-        struct buf *p = DECL_PUSH(*posts, a);
-        buf_init(p, a);
-        approval_post(&held.items[i]->a, now, p);
-        struct buf *r = DECL_PUSH(*rows, a);
-        buf_init(r, a);
-        buf_put(r, STR("| "));
-        approval_link(&held.items[i]->a, r);
-        buf_put(r, STR(" | waiting for Nelson's decision |"));
-    }
-    recs_drop(&held);
-    release(s);
 }
 
 // ---- runs

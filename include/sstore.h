@@ -1,6 +1,6 @@
 // strip-owner's side of the strip's data (ix/strip-store, ORD-129), in memory alone: which
 // conversation holds which pull request and how each lands and is delivered, its work packages,
-// approvals, runs and timings. Nothing of it is on the disk: a session's own part is its window's to
+// runs and timings. Nothing of it is on the disk: a session's own part is its window's to
 // keep (sstore_keep, sstore_take), and the rest is asked for again.
 //
 // Strings are base's str; owned text is base's struct buf. A record a function gives (a note, a
@@ -21,36 +21,6 @@
     X(string, id, "id")                                                                                            \
     X(i64, time, "time")
 DECL_RECORD(sstore_cursor, SSTORE_CURSOR);
-
-// A grant filed with auth.
-#define SSTORE_APPROVAL(X)                                                                                         \
-    X(string, kind, "kind")                                                                                        \
-    X(string, scope, "scope", .flags = DECL_OMIT_EMPTY)                                                            \
-    X(string, id, "id")                                                                                            \
-    X(string, approve_url, "approveUrl")                                                                           \
-    X(i64, request_expires_at, "requestExpiresAt")                                                                 \
-    X(string, reason, "reason")                                                                                    \
-    X(i64, minutes, "minutes")
-DECL_RECORD(sstore_approval, SSTORE_APPROVAL);
-
-// A grant's decision.
-#define SSTORE_DECISION(X)                                                                                         \
-    X(string, status, "status")                                                                                    \
-    X(string, decided_by, "decidedBy")                                                                             \
-    X(i64, grant_expires_at, "grantExpiresAt")
-DECL_RECORD(sstore_decision, SSTORE_DECISION);
-
-// A grant's outcomes.
-#define SSTORE_APPROVAL_APPROVED "approved"
-#define SSTORE_APPROVAL_DENIED "denied"
-#define SSTORE_APPROVAL_EXPIRED "expired"
-#define SSTORE_APPROVAL_REVOKED "revoked"
-#define SSTORE_APPROVAL_GONE "gone"
-
-// "approval <kind> <id>", appended to out.
-void sstore_approval_key(const struct sstore_approval *a, struct buf *out);
-// The decision is made: a status other than "" and "pending".
-bool sstore_decided(const struct sstore_decision *d);
 
 // The key of the one wake that tells a session that continues its PRs have all landed.
 #define SSTORE_LANDED_KEY "landed"
@@ -127,9 +97,9 @@ struct sstore_problems {
 };
 void sstore_problems_drop(struct sstore_problems *l);
 
-// Something a session hasn't heard (land.go's Tell). key is the PR it tells of, the approval, or
-// SSTORE_LANDED_KEY, "" for lines from the card (asks is then the newest one's id, not 0). The rest
-// is what sstore_told checks it against.
+// Something a session hasn't heard (land.go's Tell). key is the PR it tells of, or SSTORE_LANDED_KEY,
+// "" for lines from the card (asks is then the newest one's id, not 0). The rest is what sstore_told
+// checks it against.
 struct sstore_tell {
     struct buf session;
     struct buf text;
@@ -140,7 +110,6 @@ struct sstore_tell {
     struct sstore_names landed;
     int64_t asks;
     bool remote;
-    bool approval;
 };
 void sstore_tell_drop(struct sstore_tell *t);
 
@@ -155,18 +124,6 @@ struct sstore_phases {
     size_t cap;
 };
 void sstore_phases_drop(struct sstore_phases *l);
-
-// A grant waiting for Nelson, and the session that asked.
-struct sstore_pending_approvals {
-    struct allocator *a;
-    struct sstore_pending_approval {
-        struct buf session;
-        struct sstore_approval approval;
-    } *items;
-    size_t len;
-    size_t cap;
-};
-void sstore_pending_approvals_drop(struct sstore_pending_approvals *l);
 
 // A workflow run as its events said it: first is the status its first event said, seen when that
 // was sent, started when an event first said it was running, stopped when one first said it was
@@ -352,22 +309,6 @@ bool sstore_follow_waited(struct sstore_store *s, const struct sproto_note *n);
 // Whether session's remote wait on the PR is over.
 bool sstore_remote_over(struct sstore_store *s, const struct sproto_note *n, str session);
 
-// Records a grant session asked for, filed at filed.
-STATUS enum status sstore_add_approval(struct sstore_store *s, str session, const struct sstore_approval *ap,
-                                       int64_t filed, struct error *err);
-// session's pending grant of kind, if any.
-bool sstore_pending_kind(struct sstore_store *s, str session, str kind, struct allocator *a,
-                         struct sstore_approval *out);
-// Every pending grant, by key, into *out.
-void sstore_pending_approvals(struct sstore_store *s, struct allocator *a, struct sstore_pending_approvals *out);
-// Records ap's decision, and says whether it was news.
-bool sstore_decide(struct sstore_store *s, const struct sstore_approval *ap, const struct sstore_decision *d);
-// session's first pending grant as JSON, for its window, "" for none.
-void sstore_window_approval(struct sstore_store *s, str session, struct buf *out);
-// The posts and table rows of session's pending grants that hold it.
-void sstore_approval_posts(struct sstore_store *s, str session, struct sproto_clock now, struct allocator *a,
-                           struct sstore_names *posts, struct sstore_names *rows);
-
 // Records a run's event, sent at at. A run is kept a day.
 void sstore_put_run(struct sstore_store *s, str repo, str sha, const struct sproto_run_event *e, int64_t at);
 // The run repo's number, if it was heard of whole.
@@ -393,8 +334,8 @@ void sstore_ticket_text(str post, struct buf *out);
 
 // What strip-owner hangs on the server, each the Go Server's field of the same name, called with
 // context. A null one does what the Go's zero Server did: nothing, false, or for rerun,
-// remote_wait and approval the error "no owner to rerun it", "... to wait on it", "... to file
-// it". rerun, remote_wait and approval append what the session hears to said.
+// remote_wait the error "no owner to rerun it" or "... to wait on it". rerun and remote_wait append
+// what the session hears to said.
 struct sstore_hooks {
     void *context;
     void (*changed)(void *context);
@@ -406,8 +347,6 @@ struct sstore_hooks {
     enum status (*rerun)(void *context, const struct sproto_rerun_request *r, struct buf *said, struct error *err);
     enum status (*remote_wait)(void *context, const struct sproto_remote_wait_request *r, struct buf *said,
                                struct error *err);
-    enum status (*approval)(void *context, const struct sproto_approval_request *r, struct buf *said,
-                            struct error *err);
     // Which checks a held post leaves out (a null check for none).
     struct sproto_hide hide_check;
 };

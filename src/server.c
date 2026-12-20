@@ -329,26 +329,6 @@ STATUS static enum status sv_continue(struct sstore_server *sv, str params, stru
     return st;
 }
 
-STATUS static enum status sv_approval(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
-    struct sproto_approval_request r = {0};
-    if (SV_DECODE(sproto_approval_request, &r) != status_ok) return status_failed;
-    enum status st = sproto_approval_check(&r, err);
-    if (st == status_ok) {
-        struct buf said;
-        buf_init(&said, alloc_heap());
-        if (sv->hooks.approval == nullptr) {
-            error_set(err, "no owner to file it");
-            st = status_failed;
-        } else {
-            st = sv->hooks.approval(sv->hooks.context, &r, &said, err);
-        }
-        if (st == status_ok) sv_json_string(buf_str(&said), result);
-        buf_drop(&said);
-    }
-    decl_drop(&sproto_approval_request_decl, &r);
-    return st;
-}
-
 STATUS static enum status sv_landing(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
     struct sproto_note n = {0};
     if (SV_DECODE(sproto_note, &n) != status_ok) return status_failed;
@@ -498,7 +478,6 @@ STATUS enum status sstore_server_dispatch(struct sstore_server *sv, str method, 
         {"rerun", sv_rerun},
         {"remote-wait", sv_remote_wait},
         {"continue", sv_continue},
-        {"approval", sv_approval},
         {"landing", sv_landing},
         {"ask", sv_ask},
         {"conversation", sv_conversation},
@@ -803,23 +782,14 @@ void sstore_server_waiting_on(struct sstore_server *sv, str session, struct spro
         buf_drop(&key);
     }
     sstore_names_drop(&labels);
-    struct sstore_names posts = {0};
-    struct sstore_names approvals = {0};
-    sstore_approval_posts(sv->store, session, now, heap, &posts, &approvals);
-    if (posts.len == 1 && prs.len == 0 && sentences.len == 0) {
-        buf_put(out, buf_str(&posts.items[0]));
-    } else if (prs.len == 1 && sentences.len == 0 && posts.len == 0) {
+    if (prs.len == 1 && sentences.len == 0) {
         str key = buf_str(&prs.items[0]);
         sstore_hold_post(sv->store, key, sstore_names_has(&remote, key), sv->hooks.hide_check, now, out);
-    } else if (prs.len == 0 && sentences.len == 1 && posts.len == 0) {
+    } else if (prs.len == 0 && sentences.len == 1) {
         buf_put(out, buf_str(&sentences.items[0]));
-    } else if (prs.len > 0 || sentences.len > 0 || posts.len > 0) {
+    } else if (prs.len > 0 || sentences.len > 0) {
         size_t start = out->len;
-        buf_format(out, "**Waiting on %zu things**\n\n| | |\n|---|---|\n", prs.len + sentences.len + posts.len);
-        for (size_t i = 0; i < approvals.len; i++) {
-            buf_put(out, buf_str(&approvals.items[i]));
-            buf_put_byte(out, '\n');
-        }
+        buf_format(out, "**Waiting on %zu things**\n\n| | |\n|---|---|\n", prs.len + sentences.len);
         for (size_t i = 0; i < prs.len; i++) {
             str key = buf_str(&prs.items[i]);
             struct buf link;
@@ -841,8 +811,6 @@ void sstore_server_waiting_on(struct sstore_server *sv, str session, struct spro
             out->len--;
         }
     }
-    sstore_names_drop(&approvals);
-    sstore_names_drop(&posts);
     sstore_names_drop(&sentences);
     sstore_names_drop(&remote);
     sstore_names_drop(&prs);

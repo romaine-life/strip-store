@@ -6,8 +6,6 @@
 #include <stdlib.h>
 
 DECL_DESCRIBE(sstore_cursor, SSTORE_CURSOR, .defaulted = true, .null_empty = true);
-DECL_DESCRIBE(sstore_approval, SSTORE_APPROVAL, .defaulted = true, .null_empty = true);
-DECL_DESCRIBE(sstore_decision, SSTORE_DECISION, .defaulted = true, .null_empty = true);
 
 bool sstore_is(str s, const char *literal) {
     return str_eq(s, str_from(literal));
@@ -521,24 +519,6 @@ void sstore_ticket_text(str post, struct buf *out) {
     buf_drop(&kept);
 }
 
-void sstore_approval_key(const struct sstore_approval *a, struct buf *out) {
-    buf_put(out, STR("approval "));
-    buf_put(out, buf_str(&a->kind));
-    buf_put(out, STR(" "));
-    buf_put(out, buf_str(&a->id));
-}
-
-bool sstore_decided(const struct sstore_decision *d) {
-    return d->status.len > 0 && !sstore_is(buf_str(&d->status), "pending");
-}
-
-void sstore_approval_rec_drop(struct sstore_approval_rec *r) {
-    buf_drop(&r->key);
-    decl_drop(&sstore_approval_decl, &r->a);
-    buf_drop(&r->session);
-    decl_drop(&sstore_decision_decl, &r->decision);
-}
-
 void sstore_ask_drop(struct sstore_ask_rec *a) {
     buf_drop(&a->session);
     buf_drop(&a->text);
@@ -593,10 +573,6 @@ void sstore_free(struct sstore_store *s) {
     }
     if (s->accounts.cap > 0) ALLOC_DROP(s->accounts.a, s->accounts.items, s->accounts.cap);
     if (s->has_ci_load) decl_drop(&sproto_ci_load_decl, &s->ci_load);
-    for (size_t i = 0; i < s->approvals.len; i++) {
-        sstore_approval_rec_drop(&s->approvals.items[i]);
-    }
-    if (s->approvals.cap > 0) ALLOC_DROP(s->approvals.a, s->approvals.items, s->approvals.cap);
     for (size_t i = 0; i < s->asks.len; i++) sstore_ask_drop(&s->asks.items[i]);
     if (s->asks.cap > 0) ALLOC_DROP(s->asks.a, s->asks.items, s->asks.cap);
     for (size_t i = 0; i < s->runs.len; i++) decl_drop(&sstore_run_decl, &s->runs.items[i]);

@@ -1,8 +1,8 @@
 # strip-store
 
 strip-owner's side of the strip's data, in memory: which conversation holds which
-pull request and how each lands and is delivered, its work packages, approvals, runs and
-timings, and the server that answers [strip-protocol](https://forgejo.romaine.life/ix/strip-protocol)'s
+pull request and how each lands and is delivered, its work packages, runs and timings, and the
+server that answers [strip-protocol](https://forgejo.romaine.life/ix/strip-protocol)'s
 `sproto_call` in ix's one process.
 
 In C (ported from Rust in [ORD-326](https://openproject.home.romaine.life/wp/ORD-326), part of
@@ -21,8 +21,7 @@ is the last tag with it).
   `sstore_server_waiting_on`), waits (`sstore_server_wait`) and pr-wake hooks (`sstore_server_wake`,
   answered by `sstore_server_wake_hook`). `sstore_server_local` is strip-protocol's `sproto_local`,
   which strip-owner registers, so the process's calls are answered here; `sstore_server_end` has the
-  waits return before the server goes. What the server can't do itself (a rerun, a remote wait, an
-  approval, a stop) goes to strip-owner through `struct sstore_hooks`.
+  waits return before the server goes. What the server can't do itself (a rerun, a remote wait, a stop) goes to strip-owner through `struct sstore_hooks`.
 
 Only strip-owner uses it, and strip's tests; every other program needs only strip-protocol. The
 methods and their JSON are the Rust's and the Go's.

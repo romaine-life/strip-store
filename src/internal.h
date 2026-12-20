@@ -94,15 +94,6 @@ struct sstore_account_rec {
     struct sproto_account_reading reading;
 };
 
-// A grant a session asked for, as the store keeps it.
-struct sstore_approval_rec {
-    struct buf key;
-    struct sstore_approval a;
-    struct buf session;
-    int64_t filed;
-    struct sstore_decision decision;
-};
-
 // A line waiting for a session (strip's ask).
 struct sstore_ask_rec {
     int64_t id;
@@ -151,12 +142,6 @@ struct sstore_store {
     struct sproto_ci_load ci_load;
     struct {
         struct allocator *a;
-        struct sstore_approval_rec *items;
-        size_t len;
-        size_t cap;
-    } approvals;
-    struct {
-        struct allocator *a;
         struct sstore_ask_rec *items;
         size_t len;
         size_t cap;
@@ -186,20 +171,13 @@ struct sstore_store {
     X(bool, quiet, "quiet", .flags = DECL_OMIT_EMPTY)
 DECL_RECORD(sstore_kept_pr, SSTORE_KEPT_PR);
 
-#define SSTORE_KEPT_GRANT(X)                                                                                           \
-    X(record(sstore_approval), approval, "approval")                                                                   \
-    X(i64, filed, "filed")                                                                                             \
-    X(record(sstore_decision), decision, "decision")
-DECL_RECORD(sstore_kept_grant, SSTORE_KEPT_GRANT);
-
 // version and state are the conversation's, history its PRs' changes, asks the lines waiting for it.
 #define SSTORE_KEPT(X)                                                                                                 \
     X(i64, version, "version", .flags = DECL_OMIT_EMPTY)                                                               \
     X(string, state, "state", .flags = DECL_OMIT_EMPTY)                                                                \
     X(list(record(sproto_note)), history, "history", .flags = DECL_OMIT_EMPTY)                                         \
     X(list(record(sstore_kept_pr)), prs, "prs", .flags = DECL_OMIT_EMPTY)                                              \
-    X(list(string), asks, "asks", .flags = DECL_OMIT_EMPTY)                                                            \
-    X(list(record(sstore_kept_grant)), grants, "grants", .flags = DECL_OMIT_EMPTY)
+    X(list(string), asks, "asks", .flags = DECL_OMIT_EMPTY)
 DECL_RECORD(sstore_kept, SSTORE_KEPT);
 
 void sstore_row_drop(struct sstore_row *r);
@@ -250,7 +228,6 @@ bool sstore_stages_equal(const struct sproto_note *x, const struct sproto_note *
 
 // Says a session's own part changed (sstore_on_moved); the records' ends.
 void sstore_moved(struct sstore_store *s);
-void sstore_approval_rec_drop(struct sstore_approval_rec *r);
 void sstore_ask_drop(struct sstore_ask_rec *a);
 
 // Marks the row at key for landing, the last in line, if it isn't already; takes it for session if
@@ -271,9 +248,6 @@ int64_t sstore_now_nanos(void);
 // JSON as Go's json.Marshal writes it, through decl; a list as Go writes a nil slice: null when
 // empty.
 void sstore_marshal(const struct decl_type *type, const void *value, struct buf *out);
-
-// The one line a session hears of its request's decision.
-void sstore_grant_outcome(const struct sstore_approval_rec *a, struct sproto_clock now, struct buf *out);
 
 // Go's path.Base: the last element, trailing slashes dropped; "." for none, "/" for only slashes.
 str sstore_path_base(str p);
