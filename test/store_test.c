@@ -137,30 +137,6 @@ TEST(save_refuses_a_stale_version) {
 
 
 
-// anvil's place and the PR it links come from a read of the whole PR: they survive a restart, a
-// note without a read keeps them, and any side panel finds the PR by its URL.
-TEST(the_place_in_line_is_kept_and_the_pr_found_by_url) {
-    struct opened o = open_store();
-    struct sproto_note n = pr("", "awaiting", 10);
-    set(&n.head, "abc");
-    set(&n.queue, "2nd in line, behind #7: X");
-    set(&n.ahead, "https://x/7");
-    bool changed = false;
-    struct error err;
-    must(sstore_note(o.s, &n, &changed, &err), &err);
-    note(o.s, pr("", "awaiting", 20));
-    struct sproto_note got;
-    CHECK(sstore_pr(o.s, STR("https://x/1"), alloc_heap(), &got));
-    EXPECT_STR_EQ(B(got.queue), B(n.queue));
-    EXPECT_STR_EQ(B(got.ahead), B(n.ahead));
-    decl_drop(&sproto_note_decl, &got);
-    EXPECT(!sstore_pr(o.s, STR("https://x/2"), alloc_heap(), &got));
-    decl_drop(&sproto_note_decl, &n);
-    opened_drop(&o);
-}
-
-
-
 // A release record goes on a work package without claude-harness's layout marks (the Go's
 // `(?m)^<!--.*-->\n?`), trimmed.
 TEST(a_ticket_text_drops_the_layout_marks) {

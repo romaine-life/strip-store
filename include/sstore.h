@@ -1,6 +1,6 @@
 // strip-owner's side of the strip's data (ix/strip-store, ORD-129), in memory alone: which
-// conversation holds which pull request and how each lands and is delivered, its work packages,
-// runs and timings. Nothing of it is on the disk: a session's own part is its window's to
+// conversation holds which pull request and how each lands and is delivered, its work packages
+// and timings. Nothing of it is on the disk: a session's own part is its window's to
 // keep (sstore_keep, sstore_take), and the rest is asked for again.
 //
 // Strings are base's str; owned text is base's struct buf. A record a function gives (a note, a
@@ -15,12 +15,6 @@
 #include <stdint.h>
 
 // ---- the records only strip-owner reads
-
-// A topic's last applied ntfy message.
-#define SSTORE_CURSOR(X)                                                                                           \
-    X(string, id, "id")                                                                                            \
-    X(i64, time, "time")
-DECL_RECORD(sstore_cursor, SSTORE_CURSOR);
 
 // The key of the one wake that tells a session that continues its PRs have all landed.
 #define SSTORE_LANDED_KEY "landed"
@@ -125,35 +119,6 @@ struct sstore_phases {
 };
 void sstore_phases_drop(struct sstore_phases *l);
 
-// A workflow run as its events said it: first is the status its first event said, seen when that
-// was sent, started when an event first said it was running, stopped when one first said it was
-// over.
-#define SSTORE_RUN(X)                                                                                              \
-    X(string, repo, "repo")                                                                                        \
-    X(i64, number, "number")                                                                                       \
-    X(i64, id, "id")                                                                                               \
-    X(string, workflow, "workflow")                                                                                \
-    X(string, event, "event")                                                                                      \
-    X(string, status, "status")                                                                                    \
-    X(string, first, "first")                                                                                      \
-    X(string, sha, "sha")                                                                                          \
-    X(i64, seen, "seen")                                                                                           \
-    X(i64, started, "started")                                                                                     \
-    X(i64, stopped, "stopped")
-DECL_RECORD(sstore_run, SSTORE_RUN);
-struct sstore_runs {
-    struct allocator *a;
-    struct sstore_run *items;
-    size_t len;
-    size_t cap;
-};
-void sstore_runs_drop(struct sstore_runs *l);
-// Whether a run's status says it is over; whether the run is over; whether its first event came
-// while it waited, so it was seen from its start.
-bool sstore_run_over(str status);
-bool sstore_run_is_over(const struct sstore_run *r);
-bool sstore_run_whole(const struct sstore_run *r);
-
 // What a session that chose to continue hears it will get.
 #define SSTORE_CONTINUE_LINE                                                                                       \
     "strip-owner wakes this session once the PRs it named have all landed, with their release records "         \
@@ -201,8 +166,6 @@ STATUS enum status sstore_note(struct sstore_store *s, const struct sproto_note 
 // id's saved state, with the PRs (newest first) and history of its session, into *out (a's).
 void sstore_conversation(struct sstore_store *s, str id, str session, struct allocator *a,
                          struct sproto_conversation *out);
-// The PR at url as a strip shows it, whichever conversation holds it; false for none.
-bool sstore_pr(struct sstore_store *s, str url, struct allocator *a, struct sproto_note *out);
 // Replaces id's state if nobody saved since version was read, and says (*saved) whether it did.
 bool sstore_save(struct sstore_store *s, str id, int64_t version, str state);
 // Every conversation's saved state, into *out (a's).
@@ -227,13 +190,6 @@ bool sstore_set_account(struct sstore_store *s, const struct sproto_account_read
 bool sstore_account(struct sstore_store *s, str provider, struct allocator *a, struct sproto_account_reading *out);
 // Keeps text for session.
 void sstore_ask(struct sstore_store *s, str session, str text);
-// Keeps l as the newest CI load reading.
-void sstore_set_ci_load(struct sstore_store *s, const struct sproto_ci_load *l);
-// The newest CI load reading; false for none.
-bool sstore_ci_load(struct sstore_store *s, struct allocator *a, struct sproto_ci_load *out);
-// Keeps c as the last applied message; the one kept, false for none.
-void sstore_set_cursor(struct sstore_store *s, const struct sstore_cursor *c);
-bool sstore_cursor_of(struct sstore_store *s, struct allocator *a, struct sstore_cursor *out);
 // The release records still to go on their work packages, oldest key first, into *out (a's).
 void sstore_ticket_records(struct sstore_store *s, struct allocator *a, struct sstore_ticket_records *out);
 // Records that key's release record is on its work package; ends key's record.
@@ -309,15 +265,6 @@ bool sstore_follow_waited(struct sstore_store *s, const struct sproto_note *n);
 // Whether session's remote wait on the PR is over.
 bool sstore_remote_over(struct sstore_store *s, const struct sproto_note *n, str session);
 
-// Records a run's event, sent at at. A run is kept a day.
-void sstore_put_run(struct sstore_store *s, str repo, str sha, const struct sproto_run_event *e, int64_t at);
-// The run repo's number, if it was heard of whole.
-bool sstore_known_run(struct sstore_store *s, str repo, int64_t number, struct allocator *a, struct sstore_run *out);
-// Every run kept on repo's commit sha, newest first.
-void sstore_runs_on(struct sstore_store *s, str repo, str sha, struct allocator *a, struct sstore_runs *out);
-// Runs first heard of from at on are heard of whole.
-void sstore_set_runs_from(struct sstore_store *s, int64_t at);
-
 // The held block's post for the PR with key, "" for none; hide drops the head's checks that say
 // nothing (a null check for none).
 void sstore_hold_post(struct sstore_store *s, str key, bool remote, struct sproto_hide hide, struct sproto_clock now,
@@ -339,7 +286,6 @@ void sstore_ticket_text(str post, struct buf *out);
 struct sstore_hooks {
     void *context;
     void (*changed)(void *context);
-    bool (*listening)(void *context);
     void (*stop)(void *context);
     void (*check_hold)(void *context, str session);
     void (*handed)(void *context, const struct sproto_note *n);

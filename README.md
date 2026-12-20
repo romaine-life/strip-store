@@ -1,7 +1,7 @@
 # strip-store
 
 strip-owner's side of the strip's data, in memory: which conversation holds which
-pull request and how each lands and is delivered, its work packages, runs and timings, and the
+pull request and how each lands and is delivered, its work packages and timings, and the
 server that answers [strip-protocol](https://forgejo.romaine.life/ix/strip-protocol)'s
 `sproto_call` in ix's one process.
 

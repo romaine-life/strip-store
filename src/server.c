@@ -223,10 +223,6 @@ static void sv_changed(struct sstore_server *sv) {
     if (sv->hooks.changed != nullptr) sv->hooks.changed(sv->hooks.context);
 }
 
-static bool sv_listening(struct sstore_server *sv) {
-    return sv->hooks.listening != nullptr && sv->hooks.listening(sv->hooks.context);
-}
-
 // ---- dispatch
 
 // The record params hold, read as type into value (zeroed by the caller).
@@ -251,7 +247,9 @@ STATUS static enum status sv_land(struct sstore_server *sv, str params, struct b
     if (SV_DECODE(sproto_note, &n) != status_ok) return status_failed;
     sstore_hand(sv->store, &n);
     if (sv->hooks.handed != nullptr) sv->hooks.handed(sv->hooks.context, &n);
-    sv_json_bool(sv_listening(sv), result);
+    // Nothing listens for a PR's events (Forgejo's left with strip-owner's ntfy door): ix/pr, the one caller, reads
+    // this answer until it goes (SES-1020).
+    sv_json_bool(false, result);
     decl_drop(&sproto_note_decl, &n);
     return status_ok;
 }
@@ -366,20 +364,6 @@ STATUS static enum status sv_text_param(str params, struct buf *out, struct erro
     return status_ok;
 }
 
-STATUS static enum status sv_pr(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
-    struct buf url;
-    if (sv_text_param(params, &url, err) != status_ok) return status_failed;
-    struct sproto_note n = {0};
-    if (sstore_pr(sv->store, buf_str(&url), alloc_heap(), &n)) {
-        decl_json_write(&sproto_note_decl, &n, decl_json_compact, result);
-        decl_drop(&sproto_note_decl, &n);
-    } else {
-        buf_put(result, SV_NULL);
-    }
-    buf_drop(&url);
-    return status_ok;
-}
-
 STATUS static enum status sv_save(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
     struct sproto_save_request r = {0};
     if (SV_DECODE(sproto_save_request, &r) != status_ok) return status_failed;
@@ -406,8 +390,8 @@ STATUS static enum status sv_save(struct sstore_server *sv, str params, struct b
 STATUS static enum status sv_mark(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
     struct buf repo;
     if (sv_text_param(params, &repo, err) != status_ok) return status_failed;
+    // listening stays false: nothing listens for a repo's events (SES-1020).
     struct sproto_mark m = {.seq = sstore_server_mark(sv, buf_str(&repo))};
-    m.listening = sv_listening(sv);
     decl_json_write(&sproto_mark_decl, &m, decl_json_compact, result);
     buf_drop(&repo);
     return status_ok;
@@ -445,17 +429,6 @@ STATUS static enum status sv_account_reading(struct sstore_server *sv, str param
     return status_ok;
 }
 
-STATUS static enum status sv_ci(struct sstore_server *sv, struct buf *result) {
-    struct sproto_ci_load l = {0};
-    if (sstore_ci_load(sv->store, alloc_heap(), &l)) {
-        decl_json_write(&sproto_ci_load_decl, &l, decl_json_compact, result);
-        decl_drop(&sproto_ci_load_decl, &l);
-    } else {
-        buf_put(result, SV_NULL);
-    }
-    return status_ok;
-}
-
 STATUS static enum status sv_check_hold(struct sstore_server *sv, str params, struct buf *result, struct error *err) {
     struct buf session;
     if (sv_text_param(params, &session, err) != status_ok) return status_failed;
@@ -481,7 +454,6 @@ STATUS enum status sstore_server_dispatch(struct sstore_server *sv, str method, 
         {"landing", sv_landing},
         {"ask", sv_ask},
         {"conversation", sv_conversation},
-        {"pr", sv_pr},
         {"save", sv_save},
         {"mark", sv_mark},
         {"wait", sv_wait},
@@ -502,7 +474,6 @@ STATUS enum status sstore_server_dispatch(struct sstore_server *sv, str method, 
         buf_put(result, SV_NULL);
         return status_ok;
     }
-    if (str_eq(method, STR("ci"))) return sv_ci(sv, result);
     struct buf quoted;
     buf_init(&quoted, alloc_heap());
     sstore_go_quote(method, &quoted);

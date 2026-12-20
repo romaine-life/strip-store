@@ -138,8 +138,6 @@ struct sstore_store {
         size_t len;
         size_t cap;
     } accounts;
-    bool has_ci_load;
-    struct sproto_ci_load ci_load;
     struct {
         struct allocator *a;
         struct sstore_ask_rec *items;
@@ -148,10 +146,6 @@ struct sstore_store {
     } asks;
     int64_t last_ask;
     struct sstore_ticket_records tickets; // by key
-    struct sstore_runs runs;
-    int64_t runs_from; // runs first seen since are whole
-    bool has_cursor;
-    struct sstore_cursor cursor;
 };
 
 // ---- a session's own part, as its window keeps it (kept.c)

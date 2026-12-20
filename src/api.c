@@ -199,20 +199,6 @@ void sstore_conversation(struct sstore_store *s, str id, str session, struct all
     }
 }
 
-bool sstore_pr(struct sstore_store *s, str url, struct allocator *a, struct sproto_note *out) {
-    lock(s);
-    bool found = false;
-    for (size_t i = 0; i < s->prs.len && !found; i++) {
-        const struct sstore_row *r = &s->prs.items[i].row;
-        if (str_eq(buf_str(&r->note.url), url)) {
-            sstore_view(s, r, a, out);
-            found = true;
-        }
-    }
-    unlock(s);
-    return found;
-}
-
 void sstore_put_conv(struct sstore_store *s, str id, int64_t version, str state) {
     bool found = false;
     size_t i = SSTORE_SEARCH(s->conversations, id, &found);
@@ -390,37 +376,6 @@ void sstore_ask(struct sstore_store *s, str session, str text) {
     unlock(s);
 }
 
-void sstore_set_ci_load(struct sstore_store *s, const struct sproto_ci_load *l) {
-    lock(s);
-    if (s->has_ci_load) decl_drop(&sproto_ci_load_decl, &s->ci_load);
-    sstore_copy(&sproto_ci_load_decl, l, &s->ci_load, s->a);
-    s->has_ci_load = true;
-    unlock(s);
-}
-
-bool sstore_ci_load(struct sstore_store *s, struct allocator *a, struct sproto_ci_load *out) {
-    lock(s);
-    bool has = s->has_ci_load;
-    if (has) sstore_copy(&sproto_ci_load_decl, &s->ci_load, out, a);
-    unlock(s);
-    return has;
-}
-
-void sstore_set_cursor(struct sstore_store *s, const struct sstore_cursor *c) {
-    lock(s);
-    if (s->has_cursor) decl_drop(&sstore_cursor_decl, &s->cursor);
-    sstore_copy(&sstore_cursor_decl, c, &s->cursor, s->a);
-    s->has_cursor = true;
-    unlock(s);
-}
-
-bool sstore_cursor_of(struct sstore_store *s, struct allocator *a, struct sstore_cursor *out) {
-    lock(s);
-    bool has = s->has_cursor;
-    if (has) sstore_copy(&sstore_cursor_decl, &s->cursor, out, a);
-    unlock(s);
-    return has;
-}
 
 
 void sstore_ticket_records(struct sstore_store *s, struct allocator *a, struct sstore_ticket_records *out) {

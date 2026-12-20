@@ -5,7 +5,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-DECL_DESCRIBE(sstore_cursor, SSTORE_CURSOR, .defaulted = true, .null_empty = true);
 
 bool sstore_is(str s, const char *literal) {
     return str_eq(s, str_from(literal));
@@ -539,7 +538,6 @@ struct sstore_store *sstore_new(void) {
     struct allocator *a = alloc_heap();
     struct sstore_store *s = ALLOC_ZEROED(a, struct sstore_store, 1);
     s->a = a;
-    s->runs_from = INT64_MAX;
     platform_mutex_init(&s->lock);
     return s;
 }
@@ -572,14 +570,10 @@ void sstore_free(struct sstore_store *s) {
         decl_drop(&sproto_account_reading_decl, &s->accounts.items[i].reading);
     }
     if (s->accounts.cap > 0) ALLOC_DROP(s->accounts.a, s->accounts.items, s->accounts.cap);
-    if (s->has_ci_load) decl_drop(&sproto_ci_load_decl, &s->ci_load);
     for (size_t i = 0; i < s->asks.len; i++) sstore_ask_drop(&s->asks.items[i]);
     if (s->asks.cap > 0) ALLOC_DROP(s->asks.a, s->asks.items, s->asks.cap);
-    for (size_t i = 0; i < s->runs.len; i++) decl_drop(&sstore_run_decl, &s->runs.items[i]);
-    if (s->runs.cap > 0) ALLOC_DROP(s->runs.a, s->runs.items, s->runs.cap);
     struct sstore_ticket_records tickets = {s->tickets.a, s->tickets.items, s->tickets.len, s->tickets.cap};
     sstore_ticket_records_drop(&tickets);
-    if (s->has_cursor) decl_drop(&sstore_cursor_decl, &s->cursor);
     platform_mutex_finish(&s->lock);
     struct allocator *a = s->a;
     ALLOC_DROP(a, s, 1);

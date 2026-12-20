@@ -1,12 +1,7 @@
 // The store's methods from the landing on, as the Go's exported ones (api.rs's second half): who
-// owns a PR and hears of it, what stops it, what a session hasn't heard, deliveries, remote waits,
-// runs and the held post.
+// owns a PR and hears of it, what stops it, what a session hasn't heard, deliveries, remote waits
+// and the held post.
 #include "internal.h"
-
-DECL_DESCRIBE(sstore_run, SSTORE_RUN, .defaulted = true, .null_empty = true);
-
-// How long runs are kept: a day.
-#define RUNS_KEPT ((int64_t)24 * 3600)
 
 static void hold(struct sstore_store *s) {
     platform_mutex_lock(&s->lock);
@@ -814,105 +809,6 @@ bool sstore_remote_over(struct sstore_store *s, const struct sproto_note *n, str
     return over;
 }
 
-// ---- runs
-
-bool sstore_run_over(str status) {
-    return sstore_is(status, "success") || sstore_is(status, "failure") || sstore_is(status, "cancelled") ||
-           sstore_is(status, "skipped");
-}
-
-bool sstore_run_is_over(const struct sstore_run *r) {
-    return sstore_run_over(buf_str(&r->status));
-}
-
-bool sstore_run_whole(const struct sstore_run *r) {
-    return sstore_is(buf_str(&r->first), "waiting") || sstore_is(buf_str(&r->first), "blocked");
-}
-
-void sstore_runs_drop(struct sstore_runs *l) {
-    for (size_t i = 0; i < l->len; i++) {
-        decl_drop(&sstore_run_decl, &l->items[i]);
-    }
-    if (l->cap > 0) ALLOC_DROP(l->a, l->items, l->cap);
-    *l = (struct sstore_runs){0};
-}
-
-static struct sstore_run *run_at(const struct sstore_store *s, str repo, int64_t number) {
-    for (size_t i = 0; i < s->runs.len; i++) {
-        struct sstore_run *r = &s->runs.items[i];
-        if (r->number == number && str_eq(buf_str(&r->repo), repo)) return r;
-    }
-    return nullptr;
-}
-
-void sstore_put_run(struct sstore_store *s, str repo, str sha, const struct sproto_run_event *e, int64_t at) {
-    hold(s);
-    str status = buf_str(&e->status);
-    struct sstore_run *r = run_at(s, repo, e->number);
-    if (r == nullptr) {
-        for (size_t i = s->runs.len; i > 0; i--) {
-            if (s->runs.items[i - 1].seen >= at - RUNS_KEPT) continue;
-            decl_drop(&sstore_run_decl, &s->runs.items[i - 1]);
-            SSTORE_REMOVE(s->runs, i - 1);
-        }
-        r = DECL_PUSH(s->runs, s->a);
-        sstore_copy(&sstore_run_decl, &(struct sstore_run){0}, r, s->a);
-        buf_put(&r->repo, repo);
-        r->number = e->number;
-        r->seen = at;
-        buf_put(&r->first, status);
-    }
-    r->id = e->id;
-    put_text(&r->workflow, buf_str(&e->workflow));
-    put_text(&r->event, buf_str(&e->event));
-    put_text(&r->status, status);
-    if (sha.len > 0) put_text(&r->sha, sha);
-    if (sstore_is(status, "running") && r->started == 0) {
-        r->started = at;
-    } else if (sstore_run_over(status) && r->stopped == 0) {
-        r->stopped = at;
-        if (r->started == 0 && !sstore_is(status, "skipped")) r->started = at;
-    } else if (!sstore_run_over(status)) {
-        r->stopped = 0;
-    }
-    release(s);
-}
-
-bool sstore_known_run(struct sstore_store *s, str repo, int64_t number, struct allocator *a, struct sstore_run *out) {
-    hold(s);
-    const struct sstore_run *r = run_at(s, repo, number);
-    bool known = r != nullptr && sstore_run_whole(r) && r->seen >= s->runs_from;
-    if (known) sstore_copy(&sstore_run_decl, r, out, a);
-    release(s);
-    return known;
-}
-
-void sstore_runs_on(struct sstore_store *s, str repo, str sha, struct allocator *a, struct sstore_runs *out) {
-    *out = (struct sstore_runs){0};
-    hold(s);
-    for (size_t i = 0; i < s->runs.len; i++) {
-        const struct sstore_run *r = &s->runs.items[i];
-        if (str_eq(buf_str(&r->repo), repo) && str_eq(buf_str(&r->sha), sha)) {
-            sstore_copy(&sstore_run_decl, r, DECL_PUSH(*out, a), a);
-        }
-    }
-    release(s);
-    // Newest first.
-    for (size_t k = 1; k < out->len; k++) {
-        for (size_t j = k; j > 0 && out->items[j - 1].number < out->items[j].number; j--) {
-            struct sstore_run t = out->items[j];
-            out->items[j] = out->items[j - 1];
-            out->items[j - 1] = t;
-        }
-    }
-}
-
-void sstore_set_runs_from(struct sstore_store *s, int64_t at) {
-    hold(s);
-    s->runs_from = at;
-    release(s);
-}
-
 // ---- the held post
 
 static void heading_of(const struct sproto_note *n, bool remote, struct buf *out) {
@@ -933,8 +829,7 @@ void sstore_hold_post(struct sstore_store *s, str key, bool remote, struct sprot
         struct buf head;
         buf_init(&head, alloc_heap());
         heading_of(&n, remote, &head);
-        sproto_headed_hold_post(buf_str(&head), &n, &r->delivery, s->has_ci_load ? &s->ci_load : nullptr,
-                                sstore_usual_of(s), hide, now, out);
+        sproto_headed_hold_post(buf_str(&head), &n, &r->delivery, sstore_usual_of(s), hide, now, out);
         buf_drop(&head);
         decl_drop(&sproto_note_decl, &n);
     }
