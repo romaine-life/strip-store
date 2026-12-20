@@ -1,6 +1,9 @@
 // The server that answers strip-protocol's call: the Go's server.go, hold.go, holdpost.go and
 // wakehook.go, as server.rs carried them.
 #include "internal.h"
+
+#include "base/codec.h"
+
 #include <retry.h>
 
 // ---- the server's state
@@ -606,14 +609,6 @@ static bool sv_non_space(str s) {
     return true;
 }
 
-static bool sv_digits(str s) {
-    if (s.len == 0) return false;
-    for (size_t i = 0; i < s.len; i++) {
-        if (s.ptr[i] < '0' || s.ptr[i] > '9') return false;
-    }
-    return true;
-}
-
 // `^(?:landing|delivering) (\S+) #(\d+)$`: its repo and number.
 static bool sv_land_hold(str label, str *repo, str *num) {
     str rest = {0};
@@ -630,7 +625,7 @@ static bool sv_land_hold(str label, str *repo, str *num) {
     str n = str_slice(rest, i + 1, rest.len);
     if (!str_starts_with(n, STR("#"))) return false;
     *num = str_slice(n, 1, n.len);
-    return repo->len > 0 && sv_non_space(*repo) && sv_digits(*num);
+    return repo->len > 0 && sv_non_space(*repo) && decimal_is_digits(*num);
 }
 
 // A lowercase subcommand: `[a-z][-a-z]*`.
@@ -677,7 +672,7 @@ static bool sv_tool_hold(str label, str *cmd, str *repo, str *num) {
     if (hash == target.len) return false;
     *repo = str_slice(target, 0, hash);
     *num = str_slice(target, hash + 1, target.len);
-    if (!sv_digits(*num)) return false;
+    if (!decimal_is_digits(*num)) return false;
     for (size_t i = 1; i + 1 < repo->len; i++) {
         if (repo->ptr[i] == '/') return true;
     }
