@@ -176,25 +176,48 @@ bool sstore_unsent(struct sstore_store *s, str session, struct allocator *a, str
     lock(s);
     for (size_t i = 0; i < s->asks.len && !out->unsent; i++) {
         const struct sstore_ask_rec *r = &s->asks.items[i];
-        if (r->at != 0 || !str_eq(buf_str(&r->session), session)) continue;
+        if ((r->at != 0 && !r->unsure) || !str_eq(buf_str(&r->session), session)) continue;
         buf_init(&out->session, a);
         buf_put(&out->session, session);
         buf_init(&out->text, a);
         buf_put(&out->text, buf_str(&r->text));
         out->asks = r->id;
         out->unsent = true;
+        out->unsure = r->unsure;
     }
     unlock(s);
     return out->unsent;
 }
 
+// Whether a is a line of t's.
+static bool told_of(const struct sstore_ask_rec *a, const struct sstore_tell *t) {
+    if (!str_eq(buf_str(&a->session), buf_str(&t->session))) return false;
+    return t->unsent ? a->id == t->asks : a->id <= t->asks && a->at != 0 && !a->unsure;
+}
+
+static void set_begun(struct sstore_store *s, const struct sstore_tell *t, bool begun) {
+    lock(s);
+    for (size_t i = 0; i < s->asks.len; i++) {
+        if (told_of(&s->asks.items[i], t)) s->asks.items[i].begun = begun;
+    }
+    sstore_moved(s);
+    unlock(s);
+}
+
+void sstore_begin(struct sstore_store *s, const struct sstore_tell *t) {
+    set_begun(s, t, true);
+}
+
+void sstore_refused(struct sstore_store *s, const struct sstore_tell *t) {
+    set_begun(s, t, false);
+}
+
 bool sstore_told(struct sstore_store *s, const struct sstore_tell *t) {
     if (t->asks == 0) return false;
-    str session = buf_str(&t->session);
     lock(s);
     for (size_t i = s->asks.len; i > 0; i--) {
         struct sstore_ask_rec *a = &s->asks.items[i - 1];
-        if (a->id > t->asks || (a->at == 0) != t->unsent || !str_eq(buf_str(&a->session), session)) continue;
+        if (!told_of(a, t)) continue;
         sstore_ask_drop(a);
         SSTORE_REMOVE(s->asks, i - 1);
     }

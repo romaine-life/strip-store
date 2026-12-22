@@ -49,12 +49,14 @@ struct sstore_account_rec {
 };
 
 // A line waiting for a session (strip's ask), and when it was sent back (Unix seconds): 0 for one kept before a line
-// had its time, which isn't sent.
+// had its time, which isn't sent. begun: it is being sent now; unsure: it was, by the owner before.
 struct sstore_ask_rec {
     int64_t id;
     int64_t at;
     struct buf session;
     struct buf text;
+    bool begun;
+    bool unsure;
 };
 
 // The state, under the store's lock.
@@ -86,10 +88,11 @@ struct sstore_store {
 
 // ---- a session's own part, as its window keeps it (kept.c)
 
-// A line waiting, with when it was sent back.
+// A line waiting, with when it was sent back; begun: it was being sent.
 #define SSTORE_KEPT_LINE(X)                                                                                            \
     X(string, text, "text")                                                                                            \
-    X(i64, at, "at")
+    X(i64, at, "at")                                                                                                   \
+    X(bool, begun, "begun", .flags = DECL_OMIT_EMPTY)
 DECL_RECORD(sstore_kept_line, SSTORE_KEPT_LINE);
 
 // version and state are the conversation's, lines those waiting for it, asks those kept with no time, till they are on
@@ -106,7 +109,7 @@ void sstore_put_conv(struct sstore_store *s, str id, int64_t version, str state)
 // Says a session's own part changed (sstore_on_moved); the records' ends.
 void sstore_moved(struct sstore_store *s);
 void sstore_ask_drop(struct sstore_ask_rec *a);
-// Every line with its time waiting for session, joined by blank lines, into text, and the newest one's id; 0 for none.
+// Every line with its time waiting for session, but those that are or were being sent, joined by blank lines, into text, and the newest one's id; 0 for none.
 int64_t sstore_asks(const struct sstore_store *s, str session, struct buf *text);
 
 // Go's json.Unmarshal of params into value (which owns nothing yet) as type: no text fails

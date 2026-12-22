@@ -37,7 +37,8 @@ void sstore_keep(struct sstore_store *s, str session, struct buf *out) {
         if (a->at == 0) {
             *DECL_PUSH(k.asks, alloc_heap()) = own(buf_str(&a->text));
         } else {
-            *DECL_PUSH(k.lines, alloc_heap()) = (struct sstore_kept_line){.text = own(buf_str(&a->text)), .at = a->at};
+            *DECL_PUSH(k.lines, alloc_heap()) = (struct sstore_kept_line){
+                .text = own(buf_str(&a->text)), .at = a->at, .begun = a->begun || a->unsure};
         }
     }
     platform_mutex_unlock(&s->lock);
@@ -45,9 +46,9 @@ void sstore_keep(struct sstore_store *s, str session, struct buf *out) {
     decl_drop(&sstore_kept_decl, &k);
 }
 
-static void put_line(struct sstore_store *s, str session, str text, int64_t at) {
-    *DECL_PUSH(s->asks, s->a) =
-        (struct sstore_ask_rec){.id = ++s->last_ask, .at = at, .session = own(session), .text = own(text)};
+static void put_line(struct sstore_store *s, str session, str text, int64_t at, bool unsure) {
+    *DECL_PUSH(s->asks, s->a) = (struct sstore_ask_rec){
+        .id = ++s->last_ask, .at = at, .session = own(session), .text = own(text), .unsure = unsure};
 }
 
 STATUS enum status sstore_take(struct sstore_store *s, str session, str kept, struct error *err) {
@@ -63,9 +64,9 @@ STATUS enum status sstore_take(struct sstore_store *s, str session, str kept, st
     // One saved since is the newer.
     if (!found && k.version > 0) sstore_put_conv(s, buf_str(&id), k.version, buf_str(&k.state));
     buf_drop(&id);
-    for (size_t i = 0; i < k.asks.len; i++) put_line(s, session, buf_str(&k.asks.items[i]), 0);
+    for (size_t i = 0; i < k.asks.len; i++) put_line(s, session, buf_str(&k.asks.items[i]), 0, false);
     for (size_t i = 0; i < k.lines.len; i++) {
-        put_line(s, session, buf_str(&k.lines.items[i].text), k.lines.items[i].at);
+        put_line(s, session, buf_str(&k.lines.items[i].text), k.lines.items[i].at, k.lines.items[i].begun);
     }
     sstore_moved(s);
     platform_mutex_unlock(&s->lock);

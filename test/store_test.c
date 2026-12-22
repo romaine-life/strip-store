@@ -78,6 +78,41 @@ TEST(a_line_kept_with_no_time_is_never_sent_by_itself) {
     opened_drop(&o);
 }
 
+// A line being sent is kept so: the owner after this one never sends it, and says it isn't known whether it was heard.
+TEST(a_line_being_sent_as_the_owner_ended_is_not_sent_again) {
+    struct opened o = open_store();
+    struct error err;
+    struct sstore_tell t;
+    sstore_ask(o.s, STR("one"), STR("first"));
+    CHECK(sstore_next(o.s, STR("one"), alloc_heap(), &t));
+    sstore_begin(o.s, &t);
+    sstore_ask(o.s, STR("one"), STR("second"));
+    struct buf kept = fresh();
+    sstore_keep(o.s, STR("one"), &kept);
+    sstore_refused(o.s, &t);
+    sstore_tell_drop(&t);
+    CHECK(sstore_next(o.s, STR("one"), alloc_heap(), &t));
+    EXPECT_STR_EQ(B(t.text), STR("first\n\nsecond"));
+    sstore_tell_drop(&t);
+    opened_drop(&o);
+
+    o = open_store();
+    must(sstore_take(o.s, STR("one"), B(kept), &err), &err);
+    CHECK(sstore_next(o.s, STR("one"), alloc_heap(), &t));
+    EXPECT_STR_EQ(B(t.text), STR("second"));
+    sstore_tell_drop(&t);
+    CHECK(sstore_unsent(o.s, STR("one"), alloc_heap(), &t));
+    EXPECT(t.unsure);
+    EXPECT_STR_EQ(B(t.text), STR("first"));
+    EXPECT(sstore_told(o.s, &t));
+    sstore_tell_drop(&t);
+    EXPECT(!sstore_unsent(o.s, STR("one"), alloc_heap(), &t));
+    CHECK(sstore_next(o.s, STR("one"), alloc_heap(), &t));
+    sstore_tell_drop(&t);
+    buf_drop(&kept);
+    opened_drop(&o);
+}
+
 TEST(save_refuses_a_stale_version) {
     struct opened o = open_store();
     EXPECT(save(o.s, "c", 0, "1"));  // first save refused

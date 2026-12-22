@@ -16,12 +16,14 @@
 #include <stdint.h>
 
 // Something a session hasn't heard: the lines waiting for it from its card, joined, and the newest
-// one's id. unsent: a line kept with no time instead (sstore_unsent).
+// one's id. unsent: one line instead that isn't to be sent by itself (sstore_unsent); unsure: it was being sent as the
+// owner before this one ended.
 struct sstore_tell {
     struct buf session;
     struct buf text;
     int64_t asks;
     bool unsent;
+    bool unsure;
 };
 void sstore_tell_drop(struct sstore_tell *t);
 
@@ -75,8 +77,12 @@ bool sstore_next(struct sstore_store *s, str session, struct allocator *a, struc
 // Marks t heard by its session, once its window has taken it, and says whether it marked anything. For one of
 // sstore_unsent's: it is on its card, and waits here no more.
 bool sstore_told(struct sstore_store *s, const struct sstore_tell *t);
-// The first line session's window kept with no time, into *out (false for none): sent back before a line had its time,
-// when no session was ever woken. sstore_next never gives one, so nothing that old goes to a Claude by itself.
+// t is about to be sent: from here its window keeps it as being sent, and an owner that starts from that never sends it
+// again. sstore_refused: it surely wasn't heard, and waits as before.
+void sstore_begin(struct sstore_store *s, const struct sstore_tell *t);
+void sstore_refused(struct sstore_store *s, const struct sstore_tell *t);
+// The first line of session's that sstore_next never gives, so it doesn't go to a Claude by itself, into *out (false for
+// none): kept with no time, sent back when no session was ever woken; or kept as being sent (unsure).
 bool sstore_unsent(struct sstore_store *s, str session, struct allocator *a, struct sstore_tell *out);
 
 // ---- the server (server.rs): what answers strip-protocol's calls
