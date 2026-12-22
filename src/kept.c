@@ -51,7 +51,35 @@ static void put_line(struct sstore_store *s, str session, str text, int64_t at, 
         .id = ++s->last_ask, .at = at, .session = own(session), .text = own(text), .unsure = unsure};
 }
 
-STATUS enum status sstore_take(struct sstore_store *s, str session, str kept, struct error *err) {
+bool sstore_holds(struct sstore_store *s, str session) {
+    platform_mutex_lock(&s->lock);
+    struct buf id = conversation_id(session);
+    bool holds = false;
+    (void)SSTORE_SEARCH(s->conversations, buf_str(&id), &holds);
+    buf_drop(&id);
+    for (size_t i = 0; i < s->asks.len && !holds; i++) holds = str_eq(buf_str(&s->asks.items[i].session), session);
+    platform_mutex_unlock(&s->lock);
+    return holds;
+}
+
+// Lays the kept state under the one saved since. Its version moves past both, so a save made from either's reading is
+// refused and made again. False when it doesn't read: the one saved since stays as it is.
+static bool lay_under(struct sstore_store *s, struct sstore_conv *c, const struct sstore_kept *k,
+                      sstore_under_fn *under) {
+    struct buf both;
+    buf_init(&both, alloc_heap());
+    bool laid = under(buf_str(&c->state), buf_str(&k->state), &both);
+    if (laid) {
+        struct buf id = own(buf_str(&c->id));
+        sstore_put_conv(s, buf_str(&id), (c->version > k->version ? c->version : k->version) + 1, buf_str(&both));
+        buf_drop(&id);
+    }
+    buf_drop(&both);
+    return laid;
+}
+
+STATUS enum status sstore_take(struct sstore_store *s, str session, str kept, sstore_under_fn *under,
+                               struct error *err) {
     struct sstore_kept k = {0};
     if (decl_json_read(&sstore_kept_decl, kept, &k, alloc_heap(), err) != status_ok) {
         decl_drop(&sstore_kept_decl, &k);
@@ -60,9 +88,13 @@ STATUS enum status sstore_take(struct sstore_store *s, str session, str kept, st
     platform_mutex_lock(&s->lock);
     struct buf id = conversation_id(session);
     bool found = false;
-    (void)SSTORE_SEARCH(s->conversations, buf_str(&id), &found);
-    // One saved since is the newer.
-    if (!found && k.version > 0) sstore_put_conv(s, buf_str(&id), k.version, buf_str(&k.state));
+    size_t at = SSTORE_SEARCH(s->conversations, buf_str(&id), &found);
+    bool read = true;
+    if (found && k.version > 0) {
+        read = lay_under(s, &s->conversations.items[at], &k, under);
+    } else if (k.version > 0) {
+        sstore_put_conv(s, buf_str(&id), k.version, buf_str(&k.state));
+    }
     buf_drop(&id);
     for (size_t i = 0; i < k.asks.len; i++) put_line(s, session, buf_str(&k.asks.items[i]), 0, false);
     for (size_t i = 0; i < k.lines.len; i++) {
@@ -71,6 +103,10 @@ STATUS enum status sstore_take(struct sstore_store *s, str session, str kept, st
     sstore_moved(s);
     platform_mutex_unlock(&s->lock);
     decl_drop(&sstore_kept_decl, &k);
+    if (!read) {
+        error_set(err, "the state kept doesn't read");
+        return status_failed;
+    }
     return status_ok;
 }
 

@@ -20,6 +20,43 @@ static struct buf state_of(const struct sproto_conversation *c) {
     return out;
 }
 
+// Stands for strip's own: both states, the newer first.
+static bool beside(str newer, str older, struct buf *out) {
+    if (str_eq(older, STR("bad"))) return false;
+    buf_put(out, newer);
+    buf_put(out, older);
+    return true;
+}
+
+// A state saved before the window said what it kept: what was kept is laid under it, a save from before that is
+// refused, and a kept state that doesn't read leaves the newer, with the lines waiting put back.
+TEST(what_a_window_kept_is_laid_under_a_state_saved_since) {
+    struct opened o = open_store();
+    struct error err;
+    EXPECT(!sstore_holds(o.s, STR("one")));
+    CHECK(save(o.s, "claude-one", 0, "new"));
+    EXPECT(sstore_holds(o.s, STR("one")));
+    must(sstore_take(o.s, STR("one"), STR("{\"version\":4,\"state\":\"old\"}"), beside, &err), &err);
+    struct sproto_conversation c = conversation(o.s, "claude-one");
+    EXPECT_EQ(c.version, 5);
+    struct buf state = state_of(&c);
+    EXPECT_STR_EQ(B(state), STR("newold"));
+    buf_drop(&state);
+    decl_drop(&sproto_conversation_decl, &c);
+    EXPECT(!save(o.s, "claude-one", 1, "newer"));
+    EXPECT(sstore_take(o.s, STR("one"),
+                       STR("{\"version\":9,\"state\":\"bad\",\"lines\":[{\"text\":\"waits\",\"at\":5}]}"), beside,
+                       &err) == status_failed);
+    c = conversation(o.s, "claude-one");
+    EXPECT_EQ(c.version, 5);
+    decl_drop(&sproto_conversation_decl, &c);
+    struct sstore_tell t;
+    CHECK(sstore_next(o.s, STR("one"), alloc_heap(), &t));
+    EXPECT_STR_EQ(B(t.text), STR("waits"));
+    sstore_tell_drop(&t);
+    opened_drop(&o);
+}
+
 // What a session's window keeps, given back to a store that starts empty: nothing of the session's is
 // lost, and giving it again says the same; once the window closes, the session's part goes.
 TEST(a_session_is_given_back_whole) {
@@ -32,7 +69,7 @@ TEST(a_session_is_given_back_whole) {
     opened_drop(&o);
 
     o = open_store();
-    must(sstore_take(o.s, STR("one"), B(kept), &err), &err);
+    must(sstore_take(o.s, STR("one"), B(kept), beside, &err), &err);
     struct buf again = fresh();
     sstore_keep(o.s, STR("one"), &again);
     EXPECT_STR_EQ(B(again), B(kept));
@@ -58,7 +95,7 @@ TEST(a_session_is_given_back_whole) {
 TEST(a_line_kept_with_no_time_is_never_sent_by_itself) {
     struct opened o = open_store();
     struct error err;
-    must(sstore_take(o.s, STR("one"), STR("{\"asks\":[\"old\"]}"), &err), &err);
+    must(sstore_take(o.s, STR("one"), STR("{\"asks\":[\"old\"]}"), beside, &err), &err);
     struct sstore_tell t;
     EXPECT(!sstore_next(o.s, STR("one"), alloc_heap(), &t));
     sstore_ask(o.s, STR("one"), STR("new"));
@@ -97,7 +134,7 @@ TEST(a_line_being_sent_as_the_owner_ended_is_not_sent_again) {
     opened_drop(&o);
 
     o = open_store();
-    must(sstore_take(o.s, STR("one"), B(kept), &err), &err);
+    must(sstore_take(o.s, STR("one"), B(kept), beside, &err), &err);
     CHECK(sstore_next(o.s, STR("one"), alloc_heap(), &t));
     EXPECT_STR_EQ(B(t.text), STR("second"));
     sstore_tell_drop(&t);

@@ -51,8 +51,14 @@ void sstore_on_moved(struct sstore_store *s, void (*moved)(void *context), void 
 
 // What session's window keeps of it (kept.c), appended to out.
 void sstore_keep(struct sstore_store *s, str session, struct buf *out);
-// What session's window kept, put back beside what has come since; fails when it doesn't read.
-STATUS enum status sstore_take(struct sstore_store *s, str session, str kept, struct error *err);
+// Appends to out the state newer with what older has that it hasn't; false, nothing appended, when one doesn't read.
+typedef bool sstore_under_fn(str newer, str older, struct buf *out);
+// What session's window kept, put back beside what has come since: a state saved since stays, what was kept laid under
+// it by under. Fails when it doesn't read; the lines waiting are put back all the same when only its state doesn't.
+STATUS enum status sstore_take(struct sstore_store *s, str session, str kept, sstore_under_fn *under,
+                               struct error *err);
+// Whether anything of session's is held: a state saved, or a line waiting.
+bool sstore_holds(struct sstore_store *s, str session);
 // session's window has closed: what is its alone goes.
 void sstore_end(struct sstore_store *s, str session);
 
