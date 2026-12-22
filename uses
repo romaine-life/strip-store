@@ -14,3 +14,4 @@ ix/platform
 ix/logline
 # strip-protocol's world, which its header reads.
 ix/language
+ix/gotext

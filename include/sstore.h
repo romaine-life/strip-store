@@ -128,7 +128,7 @@ STATUS enum status sstore_server_wake_hook(struct sstore_server *sv, str session
 // The server as what answers its process's calls (sproto_use_local).
 struct sproto_local sstore_server_local(struct sstore_server *sv);
 
-// Go's %q of s, appended to out.
+// Go's %q of s, appended to out: ix/gotext's gotext_quote, under the name ix/strip-owner calls.
 void sstore_go_quote(str s, struct buf *out);
 
 #endif
