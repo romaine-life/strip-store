@@ -3,6 +3,7 @@
 // conversation's state and the lines waiting for it.
 #include "internal.h"
 
+DECL_DESCRIBE(sstore_kept_line, SSTORE_KEPT_LINE, .defaulted = true, .null_empty = true);
 DECL_DESCRIBE(sstore_kept, SSTORE_KEPT, .defaulted = true, .null_empty = true);
 
 static struct buf own(str s) {
@@ -31,12 +32,22 @@ void sstore_keep(struct sstore_store *s, str session, struct buf *out) {
     }
     buf_drop(&id);
     for (size_t i = 0; i < s->asks.len; i++) {
-        if (!str_eq(buf_str(&s->asks.items[i].session), session)) continue;
-        *DECL_PUSH(k.asks, alloc_heap()) = own(buf_str(&s->asks.items[i].text));
+        const struct sstore_ask_rec *a = &s->asks.items[i];
+        if (!str_eq(buf_str(&a->session), session)) continue;
+        if (a->at == 0) {
+            *DECL_PUSH(k.asks, alloc_heap()) = own(buf_str(&a->text));
+        } else {
+            *DECL_PUSH(k.lines, alloc_heap()) = (struct sstore_kept_line){.text = own(buf_str(&a->text)), .at = a->at};
+        }
     }
     platform_mutex_unlock(&s->lock);
     decl_json_write(&sstore_kept_decl, &k, decl_json_compact, out);
     decl_drop(&sstore_kept_decl, &k);
+}
+
+static void put_line(struct sstore_store *s, str session, str text, int64_t at) {
+    *DECL_PUSH(s->asks, s->a) =
+        (struct sstore_ask_rec){.id = ++s->last_ask, .at = at, .session = own(session), .text = own(text)};
 }
 
 STATUS enum status sstore_take(struct sstore_store *s, str session, str kept, struct error *err) {
@@ -52,9 +63,9 @@ STATUS enum status sstore_take(struct sstore_store *s, str session, str kept, st
     // One saved since is the newer.
     if (!found && k.version > 0) sstore_put_conv(s, buf_str(&id), k.version, buf_str(&k.state));
     buf_drop(&id);
-    for (size_t i = 0; i < k.asks.len; i++) {
-        struct sstore_ask_rec *a = DECL_PUSH(s->asks, s->a);
-        *a = (struct sstore_ask_rec){.id = ++s->last_ask, .session = own(session), .text = own(buf_str(&k.asks.items[i]))};
+    for (size_t i = 0; i < k.asks.len; i++) put_line(s, session, buf_str(&k.asks.items[i]), 0);
+    for (size_t i = 0; i < k.lines.len; i++) {
+        put_line(s, session, buf_str(&k.lines.items[i].text), k.lines.items[i].at);
     }
     sstore_moved(s);
     platform_mutex_unlock(&s->lock);

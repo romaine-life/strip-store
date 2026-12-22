@@ -53,6 +53,31 @@ TEST(a_session_is_given_back_whole) {
     opened_drop(&o);
 }
 
+// A line kept with no time was sent back before any session was woken: it is never the next thing a session hears, it
+// is kept until it is on its card, and one sent back now is heard beside it.
+TEST(a_line_kept_with_no_time_is_never_sent_by_itself) {
+    struct opened o = open_store();
+    struct error err;
+    must(sstore_take(o.s, STR("one"), STR("{\"asks\":[\"old\"]}"), &err), &err);
+    struct sstore_tell t;
+    EXPECT(!sstore_next(o.s, STR("one"), alloc_heap(), &t));
+    sstore_ask(o.s, STR("one"), STR("new"));
+    CHECK(sstore_next(o.s, STR("one"), alloc_heap(), &t));
+    EXPECT_STR_EQ(B(t.text), STR("new"));
+    EXPECT(sstore_told(o.s, &t));
+    sstore_tell_drop(&t);
+    struct buf kept = fresh();
+    sstore_keep(o.s, STR("one"), &kept);
+    EXPECT_STR_EQ(B(kept), STR("{\"asks\":[\"old\"]}"));
+    CHECK(sstore_unsent(o.s, STR("one"), alloc_heap(), &t));
+    EXPECT_STR_EQ(B(t.text), STR("old"));
+    EXPECT(sstore_told(o.s, &t));
+    sstore_tell_drop(&t);
+    EXPECT(!sstore_unsent(o.s, STR("one"), alloc_heap(), &t));
+    buf_drop(&kept);
+    opened_drop(&o);
+}
+
 TEST(save_refuses_a_stale_version) {
     struct opened o = open_store();
     EXPECT(save(o.s, "c", 0, "1"));  // first save refused

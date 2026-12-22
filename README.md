@@ -15,6 +15,7 @@ is the last tag with it).
   conversations, readings and asks are the rest of the `sstore_` calls on a `struct sstore_store`.
 - `sstore_keep`, `sstore_take` and `sstore_end`: a session's own part as one text for its window to
   keep, put back from it, and dropped once the window has closed.
+- `sstore_unsent`: a line kept with no time, which `sstore_next` never gives; strip-owner puts it on the card.
 - `sstore_server_new` and `struct sstore_server`: answers each request
   (`sstore_server_dispatch`) and pr-wake hooks (`sstore_server_wake`, answered by
   `sstore_server_wake_hook`). `sstore_server_local` is strip-protocol's `sproto_local`, which

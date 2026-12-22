@@ -138,6 +138,7 @@ void sstore_ask(struct sstore_store *s, str session, str text) {
     lock(s);
     struct sstore_ask_rec *a = DECL_PUSH(s->asks, s->a);
     a->id = ++s->last_ask;
+    a->at = platform_unix_ms() / 1000;
     buf_init(&a->session, s->a);
     buf_put(&a->session, session);
     buf_init(&a->text, s->a);
@@ -170,13 +171,30 @@ bool sstore_next(struct sstore_store *s, str session, struct allocator *a, struc
     return last != 0;
 }
 
+bool sstore_unsent(struct sstore_store *s, str session, struct allocator *a, struct sstore_tell *out) {
+    *out = (struct sstore_tell){0};
+    lock(s);
+    for (size_t i = 0; i < s->asks.len && !out->unsent; i++) {
+        const struct sstore_ask_rec *r = &s->asks.items[i];
+        if (r->at != 0 || !str_eq(buf_str(&r->session), session)) continue;
+        buf_init(&out->session, a);
+        buf_put(&out->session, session);
+        buf_init(&out->text, a);
+        buf_put(&out->text, buf_str(&r->text));
+        out->asks = r->id;
+        out->unsent = true;
+    }
+    unlock(s);
+    return out->unsent;
+}
+
 bool sstore_told(struct sstore_store *s, const struct sstore_tell *t) {
     if (t->asks == 0) return false;
     str session = buf_str(&t->session);
     lock(s);
     for (size_t i = s->asks.len; i > 0; i--) {
         struct sstore_ask_rec *a = &s->asks.items[i - 1];
-        if (a->id > t->asks || !str_eq(buf_str(&a->session), session)) continue;
+        if (a->id > t->asks || (a->at == 0) != t->unsent || !str_eq(buf_str(&a->session), session)) continue;
         sstore_ask_drop(a);
         SSTORE_REMOVE(s->asks, i - 1);
     }

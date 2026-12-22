@@ -5,7 +5,7 @@ int64_t sstore_asks(const struct sstore_store *s, str session, struct buf *text)
     int64_t last = 0;
     for (size_t i = 0; i < s->asks.len; i++) {
         const struct sstore_ask_rec *a = &s->asks.items[i];
-        if (!str_eq(buf_str(&a->session), session)) continue;
+        if (a->at == 0 || !str_eq(buf_str(&a->session), session)) continue;
         if (last != 0) buf_put(text, STR("\n\n"));
         last = a->id;
         buf_put(text, buf_str(&a->text));

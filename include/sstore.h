@@ -16,11 +16,12 @@
 #include <stdint.h>
 
 // Something a session hasn't heard: the lines waiting for it from its card, joined, and the newest
-// one's id.
+// one's id. unsent: a line kept with no time instead (sstore_unsent).
 struct sstore_tell {
     struct buf session;
     struct buf text;
     int64_t asks;
+    bool unsent;
 };
 void sstore_tell_drop(struct sstore_tell *t);
 
@@ -71,8 +72,12 @@ bool sstore_account(struct sstore_store *s, str provider, struct allocator *a, s
 void sstore_ask(struct sstore_store *s, str session, str text);
 // The first thing session hasn't heard, into *out (false for nothing).
 bool sstore_next(struct sstore_store *s, str session, struct allocator *a, struct sstore_tell *out);
-// Marks t heard by its session, once its window has taken it, and says whether it marked anything.
+// Marks t heard by its session, once its window has taken it, and says whether it marked anything. For one of
+// sstore_unsent's: it is on its card, and waits here no more.
 bool sstore_told(struct sstore_store *s, const struct sstore_tell *t);
+// The first line session's window kept with no time, into *out (false for none): sent back before a line had its time,
+// when no session was ever woken. sstore_next never gives one, so nothing that old goes to a Claude by itself.
+bool sstore_unsent(struct sstore_store *s, str session, struct allocator *a, struct sstore_tell *out);
 
 // ---- the server (server.rs): what answers strip-protocol's calls
 
