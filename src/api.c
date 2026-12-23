@@ -1,6 +1,7 @@
 // The store's methods, as the Go's exported ones (api.rs): conversations, account readings, and the
 // lines waiting for a session.
 #include "internal.h"
+#include "platform/core.h"
 
 static void lock(struct sstore_store *s) {
     platform_mutex_lock(&s->lock);
