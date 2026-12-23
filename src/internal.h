@@ -4,7 +4,7 @@
 #define SSTORE_INTERNAL_H
 
 #include "../include/sstore.h"
-#include <platform.h>
+#include <platform/thread.h>
 #include <string.h>
 
 // ---- sorted lists (mem.c)
