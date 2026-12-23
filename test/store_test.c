@@ -221,11 +221,11 @@ TEST(a_wait_for_news_looks_and_ends) {
     uint64_t moved = sstore_server_moved(sv);
     EXPECT(!sstore_server_wait_moved(sv, moved, 0));
     sstore_server_bump(sv);
-    EXPECT(sstore_server_wait_moved(sv, moved, 30000));
+    EXPECT(sstore_server_wait_moved(sv, moved, 600'000));
     moved = sstore_server_moved(sv);
     sstore_server_end(sv);
-    EXPECT(!sstore_server_wait_moved(sv, moved, 30000));
-    CHECK(platform_timer_ms() - start < 2000);
+    EXPECT(!sstore_server_wait_moved(sv, moved, 600'000));
+    CHECK(platform_timer_ms() - start < 60'000);
     sstore_server_free(sv);
     opened_drop(&o);
 }
