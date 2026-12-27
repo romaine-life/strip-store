@@ -44,7 +44,7 @@ It sits on [ix/base](https://forgejo.romaine.life/ix/base), [ix/retry](https://f
 
 ## Building and testing
 
-In an ix/ix checkout (its ix.md, §8.1), `bootstrap test ix/strip-store=<this checkout>` builds it and
+From a pushed branch, `genesis part ix/strip-store:<branch>` builds it and
 runs `test/` under the sanitizers. Nothing in them reaches the live store. Every wait in them is
 bounded, so a server that never answers fails the test rather than hanging it.
 
